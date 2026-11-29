@@ -24,8 +24,12 @@ import org.eclipse.jgit.api.Git;
 import org.eclipse.jgit.api.MergeCommand;
 import org.eclipse.jgit.api.MergeResult;
 import org.eclipse.jgit.api.errors.GitAPIException;
+import org.eclipse.jgit.dircache.DirCache;
+import org.eclipse.jgit.dircache.DirCacheBuilder;
+import org.eclipse.jgit.dircache.DirCacheEntry;
 import org.eclipse.jgit.lib.BranchConfig;
 import org.eclipse.jgit.lib.Constants;
+import org.eclipse.jgit.lib.FileMode;
 import org.eclipse.jgit.lib.ObjectId;
 import org.eclipse.jgit.lib.ObjectIdRef;
 import org.eclipse.jgit.lib.PersonIdent;
@@ -33,13 +37,14 @@ import org.eclipse.jgit.lib.ProgressMonitor;
 import org.eclipse.jgit.lib.Ref;
 import org.eclipse.jgit.lib.RepositoryState;
 import org.eclipse.jgit.merge.MergeMessageFormatter;
+import org.eclipse.jgit.revwalk.RevCommit;
 import org.eclipse.jgit.transport.CredentialsProvider;
 import org.eclipse.jgit.transport.FetchResult;
 import org.eclipse.jgit.transport.PushResult;
 import org.eclipse.jgit.transport.RemoteRefUpdate;
 
 import java.io.IOException;
-import java.util.Collections;
+import java.util.*;
 
 public class VCSCommits {
 
@@ -88,6 +93,104 @@ public class VCSCommits {
 	public static CommitCommand commit(Git git, VCSInfo info) {
 		PersonIdent identity = info.getCommitIdentity();
 		return git.commit().setAuthor(identity).setCommitter(identity);
+	}
+
+	public static RevCommit commitSelected(Git git, VCSInfo info, LocalChanges changes, Set<String> selected,
+			String message) throws GitAPIException, IOException {
+		changes.validate(git, selected);
+		if (message == null || message.isBlank())
+			throw new IOException("Enter a commit message");
+		if (git.getRepository().getRepositoryState() != RepositoryState.SAFE
+				|| !git.status().call().getConflicting().isEmpty())
+			throw new IOException("Resolve the current Git operation before committing selected changes");
+		Map<String, DirCacheEntry> original = entries(git.getRepository().readDirCache());
+		Set<String> paths = changes.selectedPaths(selected);
+		Map<String, DirCacheEntry> committed = null;
+		try {
+			git.add().addFilepattern(".").call();
+			Map<String, DirCacheEntry> working = entries(git.getRepository().readDirCache());
+			DirCache base = DirCache.newInCore();
+			var tree = git.getRepository().resolve("HEAD^{tree}");
+			if (tree != null) {
+				try (var reader = git.getRepository().newObjectReader()) {
+					DirCacheBuilder builder = base.builder();
+					builder.addTree(new byte[0], 0, reader, tree);
+					builder.finish();
+				}
+			}
+			Map<String, DirCacheEntry> staged = entries(base);
+			for (String path : paths) {
+				if (working.containsKey(path))
+					staged.put(path, working.get(path));
+				else
+					staged.remove(path);
+			}
+			byte[] workspace = changes.selectedWorkspace(selected);
+			if (!Arrays.equals(LocalChanges.readHead(git, changes.workspacePath()), workspace)) {
+				if (workspace == null) {
+					staged.remove(changes.workspacePath());
+				} else {
+					try (var inserter = git.getRepository().newObjectInserter()) {
+						DirCacheEntry entry = new DirCacheEntry(changes.workspacePath());
+						entry.setFileMode(FileMode.REGULAR_FILE);
+						entry.setObjectId(inserter.insert(Constants.OBJ_BLOB, workspace));
+						inserter.flush();
+						staged.put(changes.workspacePath(), entry);
+					}
+				}
+			}
+			writeIndex(git, staged);
+			RevCommit result = commit(git, info).setMessage(message).setAllowEmpty(false).call();
+			committed = entries(git.getRepository().readDirCache());
+			return result;
+		} finally {
+			if (committed == null) {
+				writeIndex(git, original);
+			} else {
+				Map<String, DirCacheEntry> restored = new HashMap<>(original);
+				paths.add(changes.workspacePath());
+				for (String path : paths) {
+					if (committed.containsKey(path))
+						restored.put(path, committed.get(path));
+					else
+						restored.remove(path);
+				}
+				writeIndex(git, restored);
+			}
+		}
+	}
+
+	public static RevCommit shelveLocalChanges(Git git, VCSInfo info) throws GitAPIException {
+		return git.stashCreate().setPerson(info.getCommitIdentity()).setIncludeUntracked(true)
+				.setWorkingDirectoryMessage("MCreator excluded local changes").call();
+	}
+
+	public static void restoreLocalChanges(Git git, RevCommit stash, String workspacePath, Set<String> generated)
+			throws IOException {
+		LocalChangesBackup.restore(git, stash, workspacePath, generated);
+	}
+
+	private static Map<String, DirCacheEntry> entries(DirCache cache) {
+		Map<String, DirCacheEntry> entries = new HashMap<>();
+		for (int i = 0; i < cache.getEntryCount(); i++) {
+			DirCacheEntry entry = cache.getEntry(i);
+			entries.put(entry.getPathString(), new DirCacheEntry(entry));
+		}
+		return entries;
+	}
+
+	private static void writeIndex(Git git, Map<String, DirCacheEntry> entries) throws IOException {
+		DirCache cache = git.getRepository().lockDirCache();
+		try {
+			DirCacheBuilder builder = cache.builder();
+			entries.values().stream().sorted((left, right) -> org.eclipse.jgit.util.Paths.compare(
+					left.getRawPath(), 0, left.getRawPath().length, left.getRawMode(),
+					right.getRawPath(), 0, right.getRawPath().length, right.getRawMode())).forEach(builder::add);
+			if (!builder.commit())
+				throw new IOException("Failed to write the Git index");
+		} finally {
+			cache.unlock();
+		}
 	}
 
 	public static ObjectId remoteHead(Git git, FetchResult fetchResult) throws IOException {

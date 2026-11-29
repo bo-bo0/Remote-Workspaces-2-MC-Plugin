@@ -41,5 +41,4 @@ public class CloneWorkspace {
 			return null;
 		});
 	}
-
 }

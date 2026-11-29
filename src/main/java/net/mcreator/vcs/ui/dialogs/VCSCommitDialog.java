@@ -2,6 +2,7 @@
  * MCreator VCS plugin
  * Copyright (C) 2020 Pylo and contributors
  * Copyright (C) 2023, Defeatomizer
+ * Copyright (C) 2026, bo bo
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -23,17 +24,26 @@ import net.mcreator.ui.component.util.PanelUtils;
 import net.mcreator.ui.init.L10N;
 import net.mcreator.ui.laf.themes.Theme;
 import net.mcreator.vcs.ui.component.LocalChangesPanel;
-import org.eclipse.jgit.api.Status;
+import net.mcreator.vcs.util.LocalChanges;
+import net.mcreator.workspace.Workspace;
 
 import javax.swing.*;
 import java.awt.*;
+import java.util.Set;
 
 public class VCSCommitDialog {
 
-	public static String getVCSCommitDialog(Window parent, Status status) {
+	public record Selection(String message, Set<String> groups) {
+		public Selection {
+			groups = Set.copyOf(groups);
+		}
+	}
+
+	public static Selection getVCSCommitDialog(Window parent, Workspace workspace, LocalChanges changes) {
 		JPanel main = new JPanel(new BorderLayout(0, 5));
 
-		main.add("North", new LocalChangesPanel(status));
+		LocalChangesPanel localChanges = new LocalChangesPanel(workspace, changes, true);
+		main.add("North", localChanges);
 
 		JLabel label = L10N.label("dialog.vcs.commit_short_message");
 		JTextArea commitMessage = new JTextArea();
@@ -47,13 +57,18 @@ public class VCSCommitDialog {
 
 		main.add("South", PanelUtils.northAndCenterElement(label, spane));
 
-		int option = JOptionPane.showOptionDialog(parent, main, L10N.t("dialog.vcs.commit_enter_message"),
-				JOptionPane.DEFAULT_OPTION, JOptionPane.QUESTION_MESSAGE, null,
-				new String[] { L10N.t("dialog.vcs.commit_sync"), UIManager.getString("OptionPane.cancelButtonText") },
-				L10N.t("dialog.vcs.commit_sync"));
-
-		if (option == 0)
-			return commitMessage.getText();
+		while (true) {
+			int option = JOptionPane.showOptionDialog(parent, main, L10N.t("dialog.vcs.commit_enter_message"),
+					JOptionPane.DEFAULT_OPTION, JOptionPane.QUESTION_MESSAGE, null,
+					new String[] { L10N.t("dialog.vcs.commit_sync"), UIManager.getString("OptionPane.cancelButtonText") },
+					L10N.t("dialog.vcs.commit_sync"));
+			if (option != 0)
+				break;
+			if (!localChanges.getSelectedGroups().isEmpty() && !commitMessage.getText().isBlank())
+				return new Selection(commitMessage.getText(), localChanges.getSelectedGroups());
+			JOptionPane.showMessageDialog(parent, L10N.t("dialog.vcs.changes.selection_required"),
+					L10N.t("dialog.vcs.commit_enter_message"), JOptionPane.WARNING_MESSAGE);
+		}
 
 		return null;
 	}

@@ -2,6 +2,7 @@
  * MCreator VCS plugin
  * Copyright (C) 2020 Pylo and contributors
  * Copyright (C) 2023, Defeatomizer
+ * Copyright (C) 2026, bo bo
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -23,12 +24,14 @@ import net.mcreator.ui.action.ActionRegistry;
 import net.mcreator.ui.init.L10N;
 import net.mcreator.ui.init.UIRES;
 import net.mcreator.vcs.ui.component.LocalChangesPanel;
+import net.mcreator.vcs.util.LocalChanges;
 import net.mcreator.vcs.workspace.WorkspaceVCS;
 import org.eclipse.jgit.api.Git;
 import org.eclipse.jgit.api.Status;
 import org.eclipse.jgit.api.errors.GitAPIException;
 
 import javax.swing.*;
+import java.io.IOException;
 
 public class ShowLocalChangesAction extends VCSAction {
 
@@ -36,14 +39,15 @@ public class ShowLocalChangesAction extends VCSAction {
 		super(actionRegistry, L10N.t("action.vcs.show_unsynced_changes"), e -> {
 			Git git = WorkspaceVCS.getVCSWorkspace(actionRegistry.getMCreator().getWorkspace()).getGit();
 			try {
-				git.rm().addFilepattern(".").call();
-				git.add().addFilepattern(".").call();
 				Status status = git.status().call();
-				JOptionPane.showMessageDialog(actionRegistry.getMCreator(), status.hasUncommittedChanges() ?
-								new LocalChangesPanel(status) :
+				JOptionPane.showMessageDialog(actionRegistry.getMCreator(), !status.isClean() ?
+								new LocalChangesPanel(actionRegistry.getMCreator().getWorkspace(),
+										LocalChanges.read(git, actionRegistry.getMCreator().getWorkspace(), status), false) :
 								L10N.label("dialog.vcs.show_unsynced_changes.empty"),
 						L10N.t("dialog.vcs.show_unsynced_changes.title"), JOptionPane.PLAIN_MESSAGE);
-			} catch (GitAPIException ignored) {
+			} catch (GitAPIException | IOException ex) {
+				JOptionPane.showMessageDialog(actionRegistry.getMCreator(), ex.getMessage(),
+						L10N.t("dialog.vcs.show_unsynced_changes.title"), JOptionPane.ERROR_MESSAGE);
 			}
 		});
 		setIcon(UIRES.get("16px.vcs_changes"));

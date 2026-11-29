@@ -39,13 +39,15 @@ import org.apache.logging.log4j.Logger;
 import org.eclipse.jgit.api.Git;
 import org.eclipse.jgit.api.PushCommand;
 import org.eclipse.jgit.api.Status;
-import org.eclipse.jgit.api.errors.GitAPIException;
 import org.eclipse.jgit.api.errors.EmptyCommitException;
+import org.eclipse.jgit.api.errors.GitAPIException;
 import org.eclipse.jgit.lib.*;
+import org.eclipse.jgit.revwalk.RevCommit;
 import org.eclipse.jgit.transport.CredentialsProvider;
 
 import javax.swing.*;
 import java.awt.*;
+import java.io.IOException;
 
 public class SyncLocalWithRemoteAction extends VCSAction {
 
@@ -77,8 +79,6 @@ public class SyncLocalWithRemoteAction extends VCSAction {
 
 			Status status;
 			try {
-				git.rm().addFilepattern(".").call();
-				git.add().addFilepattern(".").call();
 				status = git.status().call();
 			} catch (GitAPIException ex) {
 				LOG.error("Failed to update untracked files and get repo status", ex);
@@ -86,93 +86,124 @@ public class SyncLocalWithRemoteAction extends VCSAction {
 				return;
 			}
 
-			// if we have changes, ask user to commit them before syncing
+			RevCommit excluded = null;
+			LocalChanges changes = null;
 			try {
-				if (!status.getUncommittedChanges().isEmpty()) {
-					String commitMessage = VCSCommitDialog.getVCSCommitDialog(actionRegistry.getMCreator(), status);
-					if (commitMessage == null) {
-						actionRegistry.getMCreator().setCursor(Cursor.getDefaultCursor());
-						return;
+				// if we have changes, ask user to commit them before syncing
+				try {
+					if (!status.isClean()) {
+						changes = LocalChanges.read(git, actionRegistry.getMCreator().getWorkspace(), status);
+						VCSCommitDialog.Selection selection = VCSCommitDialog.getVCSCommitDialog(actionRegistry.getMCreator(),
+								actionRegistry.getMCreator().getWorkspace(), changes);
+						if (selection == null) {
+							actionRegistry.getMCreator().setCursor(Cursor.getDefaultCursor());
+							return;
+						}
+						// first commit our changes
+						VCSCommits.commitSelected(git, workspaceVCS.getInfo(), changes, selection.groups(), selection.message());
 					}
-					// first commit our changes
-					VCSCommits.commit(git, workspaceVCS.getInfo()).setAll(true).setMessage(commitMessage).call();
+					excluded = VCSCommits.shelveLocalChanges(git, workspaceVCS.getInfo());
+					if (excluded != null) {
+						CheckedWorkspaceIO.reload(actionRegistry.getMCreator().getWorkspace());
+						if (!actionRegistry.getMCreator().getGenerator().generateBase())
+							throw new IOException("Failed to generate the selected workspace");
+						try {
+							git.add().addFilepattern(".").call();
+							VCSCommits.commit(git, workspaceVCS.getInfo()).setAllowEmpty(false)
+									.setMessage("MCreator selected workspace files").call();
+						} catch (EmptyCommitException ignored) {
+						}
+					}
+					Workspace localWorkspace = actionRegistry.getMCreator().getWorkspace();
+					WorkspaceSettings preMergeSettings = GSONClone.deepClone(localWorkspace.getWorkspaceSettings(),
+							WorkspaceSettings.class);
+					// if custom merge handler was required
+					VCSCommits.RemoteSyncResult syncResult = DialogProgressMonitor.runTask(monitor,
+							"SyncLocalWithRemote-ResolveConflict",
+							() -> VCSCommits.fetchAndMerge(git, workspaceVCS.getInfo(), credentialsProvider, monitor, mergeHandler));
+					if (syncResult != null) {
+						needsWorkspaceBuildAfter = syncResult.requiredCustomMergeHandler();
+						// possible refactor after sync start
+						TerribleWorkspaceHacks.reloadFromFS(actionRegistry.getMCreator().getWorkspace());
+						if (!localWorkspace.getWorkspaceSettings().getCurrentGenerator()
+								.equals(localWorkspace.getGenerator().getGeneratorName())) {
+							LOG.debug("Switching local workspace generator to "
+									+ localWorkspace.getWorkspaceSettings().getCurrentGenerator());
+
+							WorkspaceGeneratorSetup.cleanupGeneratorForSwitchTo(localWorkspace,
+									Generator.GENERATOR_CACHE.get(
+											localWorkspace.getWorkspaceSettings().getCurrentGenerator()));
+							localWorkspace.switchGenerator(
+									localWorkspace.getWorkspaceSettings().getCurrentGenerator());
+							WorkspaceGeneratorSetupDialog.runSetup(actionRegistry.getMCreator(), false);
+						}
+						WorkspaceSettingsChange workspaceSettingsChange = new WorkspaceSettingsChange(
+								preMergeSettings, localWorkspace.getWorkspaceSettings());
+						if (workspaceSettingsChange.refactorNeeded())
+							WorkspaceSettingsAction.refactorWorkspace(actionRegistry.getMCreator(),
+									workspaceSettingsChange);
+						// possible refactor after sync end
+
+						// we might need to make another commit to commit the merge changes
+						try {
+							git.rm().addFilepattern(".").call();
+							git.add().addFilepattern(".").call();
+							VCSCommits.commit(git, workspaceVCS.getInfo()).setAll(true).setAllowEmpty(false)
+									.setMessage("MCreator " + syncResult.mergeMessage()).call();
+						} catch (EmptyCommitException ignored) {
+						}
+
+					}
+				} catch (Exception ex) {
+					JOptionPane.showMessageDialog(actionRegistry.getMCreator(),
+							L10N.t("dialog.vcs.sync_with_remote_workspace.general_fail.message", ex.getMessage()),
+							L10N.t("dialog.vcs.sync_with_remote_workspace.general_fail.title"), JOptionPane.ERROR_MESSAGE);
+					LOG.error("Failed to pull from remote!", ex);
+					actionRegistry.getMCreator().setCursor(Cursor.getDefaultCursor());
+					return;
 				}
-				Workspace localWorkspace = actionRegistry.getMCreator().getWorkspace();
-				WorkspaceSettings preMergeSettings = GSONClone.deepClone(localWorkspace.getWorkspaceSettings(),
-						WorkspaceSettings.class);
-				// if custom merge handler was required
-				VCSCommits.RemoteSyncResult syncResult = DialogProgressMonitor.runTask(monitor,
-						"SyncLocalWithRemote-ResolveConflict",
-						() -> VCSCommits.fetchAndMerge(git, workspaceVCS.getInfo(), credentialsProvider, monitor, mergeHandler));
-				if (syncResult != null) {
-					needsWorkspaceBuildAfter = syncResult.requiredCustomMergeHandler();
-					// possible refactor after sync start
-					TerribleWorkspaceHacks.reloadFromFS(actionRegistry.getMCreator().getWorkspace());
-					if (!localWorkspace.getWorkspaceSettings().getCurrentGenerator()
-							.equals(localWorkspace.getGenerator().getGeneratorName())) {
-						LOG.debug("Switching local workspace generator to "
-								+ localWorkspace.getWorkspaceSettings().getCurrentGenerator());
 
-						WorkspaceGeneratorSetup.cleanupGeneratorForSwitchTo(localWorkspace,
-								Generator.GENERATOR_CACHE.get(
-										localWorkspace.getWorkspaceSettings().getCurrentGenerator()));
-						localWorkspace.switchGenerator(
-								localWorkspace.getWorkspaceSettings().getCurrentGenerator());
-						WorkspaceGeneratorSetupDialog.runSetup(actionRegistry.getMCreator(), false);
+				// push local changes to remote in all cases
+				try {
+					DialogProgressMonitor.runTask(monitor, "SyncLocalWithRemote", () -> {
+						PushCommand pushCommand = git.push();
+						pushCommand.setCredentialsProvider(credentialsProvider);
+						pushCommand.setProgressMonitor(monitor);
+						pushCommand.setRemote("origin").add(git.getRepository().getBranch());
+						VCSCommits.checkPushResults(pushCommand.call());
+						return null;
+					});
+
+					BranchTrackingStatus trackingStatus = BranchTrackingStatus.of(git.getRepository(),
+							git.getRepository().getBranch());
+					if (trackingStatus != null) {
+						actionRegistry.getMCreator().getStatusBar().setPersistentMessage(
+								L10N.t("statusbar.vcs.sync_with_remote_workspace.diff_message",
+										trackingStatus.getAheadCount(), trackingStatus.getBehindCount()));
 					}
-					WorkspaceSettingsChange workspaceSettingsChange = new WorkspaceSettingsChange(
-							preMergeSettings, localWorkspace.getWorkspaceSettings());
-					if (workspaceSettingsChange.refactorNeeded())
-						WorkspaceSettingsAction.refactorWorkspace(actionRegistry.getMCreator(),
-								workspaceSettingsChange);
-					// possible refactor after sync end
-
-					// we might need to make another commit to commit the merge changes
-					try {
-						git.rm().addFilepattern(".").call();
-						git.add().addFilepattern(".").call();
-						VCSCommits.commit(git, workspaceVCS.getInfo()).setAll(true).setAllowEmpty(false)
-								.setMessage("MCreator " + syncResult.mergeMessage()).call();
-					} catch (EmptyCommitException ignored) {
-					}
-
+				} catch (Exception ex) {
+					LOG.error("Failed to push to remote!", ex);
+					JOptionPane.showMessageDialog(actionRegistry.getMCreator(),
+							L10N.t("dialog.vcs.sync_with_remote_workspace.push_fail.message", ex.getMessage()),
+							L10N.t("dialog.vcs.sync_with_remote_workspace.push_fail.title"), JOptionPane.ERROR_MESSAGE);
 				}
-			} catch (Exception ex) {
-				JOptionPane.showMessageDialog(actionRegistry.getMCreator(),
-						L10N.t("dialog.vcs.sync_with_remote_workspace.general_fail.message", ex.getMessage()),
-						L10N.t("dialog.vcs.sync_with_remote_workspace.general_fail.title"), JOptionPane.ERROR_MESSAGE);
-				LOG.error("Failed to pull from remote!", ex);
-				actionRegistry.getMCreator().setCursor(Cursor.getDefaultCursor());
-				return;
+
+			} finally {
+				try {
+					if (changes != null)
+						VCSCommits.restoreLocalChanges(git, excluded, changes.workspacePath(), changes.generatedPaths());
+					if (excluded != null)
+						CheckedWorkspaceIO.reload(actionRegistry.getMCreator().getWorkspace());
+				} catch (IOException ex) {
+					LOG.error("Failed to restore excluded local changes", ex);
+					JOptionPane.showMessageDialog(actionRegistry.getMCreator(), ex.getMessage(),
+							L10N.t("dialog.vcs.sync_with_remote_workspace.general_fail.title"), JOptionPane.ERROR_MESSAGE);
+					needsWorkspaceBuildAfter = false;
+				} finally {
+					actionRegistry.getMCreator().getWorkspacePanel().reloadWorkspaceTab();
+					actionRegistry.getMCreator().setCursor(Cursor.getDefaultCursor());
+				}
 			}
-
-			// push local changes to remote in all cases
-			try {
-				DialogProgressMonitor.runTask(monitor, "SyncLocalWithRemote", () -> {
-					PushCommand pushCommand = git.push();
-					pushCommand.setCredentialsProvider(credentialsProvider);
-					pushCommand.setProgressMonitor(monitor);
-					pushCommand.setRemote("origin").add(git.getRepository().getBranch());
-					VCSCommits.checkPushResults(pushCommand.call());
-					return null;
-				});
-
-				BranchTrackingStatus trackingStatus = BranchTrackingStatus.of(git.getRepository(),
-						git.getRepository().getBranch());
-				if (trackingStatus != null) {
-					actionRegistry.getMCreator().getStatusBar().setPersistentMessage(
-							L10N.t("statusbar.vcs.sync_with_remote_workspace.diff_message",
-									trackingStatus.getAheadCount(), trackingStatus.getBehindCount()));
-				}
-			} catch (Exception ex) {
-				LOG.error("Failed to push to remote!", ex);
-				JOptionPane.showMessageDialog(actionRegistry.getMCreator(),
-						L10N.t("dialog.vcs.sync_with_remote_workspace.push_fail.message", ex.getMessage()),
-						L10N.t("dialog.vcs.sync_with_remote_workspace.push_fail.title"), JOptionPane.ERROR_MESSAGE);
-			}
-
-			actionRegistry.getMCreator().getWorkspacePanel().reloadWorkspaceTab();
-			actionRegistry.getMCreator().setCursor(Cursor.getDefaultCursor());
 
 			if (needsWorkspaceBuildAfter)
 				actionRegistry.buildWorkspace.doAction();
