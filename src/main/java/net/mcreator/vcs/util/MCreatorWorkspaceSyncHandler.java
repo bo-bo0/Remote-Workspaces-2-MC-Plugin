@@ -404,16 +404,18 @@ public class MCreatorWorkspaceSyncHandler implements ICustomSyncHandler {
 		required_user_action = workspace_manual_merge_required || !extraConflicts.isEmpty();
 		if (!dryRun && !extraConflicts.isEmpty()) {
 			MergeHandle<FileSyncHandle> extra = workspaceFileHandle.toPathMergeHandle();
-			VCSFileMergeDialog.show(mcreator, List.of(extra));
+			if (!VCSFileMergeDialog.show(mcreator, List.of(extra)))
+				throw new SyncAbortedException();
 			extraSide = extra.getResultSide();
 		}
 
 		if (!dryRun && workspace_manual_merge_required) {
 			// Show workspace merge dialog
-			VCSWorkspaceMergeDialog.show(mcreator,
+			if (!VCSWorkspaceMergeDialog.show(mcreator,
 					new WorkspaceMergeHandles(workspaceSettingsMergeHandle, conflictingModElements,
 							conflictingVariableElements, conflictingSoundElements, conflictingLangMaps,
-							workspaceFoldersMergeHandle));
+							workspaceFoldersMergeHandle)))
+				throw new SyncAbortedException();
 
 			// after UI merge is complete, we apply the merge to the workspace
 
@@ -590,7 +592,8 @@ public class MCreatorWorkspaceSyncHandler implements ICustomSyncHandler {
 			List<MergeHandle<FileSyncHandle>> unmergedPaths = unprocessedHandles.stream()
 					.map(FileSyncHandle::toPathMergeHandle).collect(Collectors.toList());
 
-			VCSFileMergeDialog.show(mcreator, unmergedPaths);
+			if (!VCSFileMergeDialog.show(mcreator, unmergedPaths))
+				throw new SyncAbortedException();
 
 			for (MergeHandle<FileSyncHandle> unmergedPath : unmergedPaths) {
 				FileSyncHandle fileSyncHandle = unmergedPath.getLocal();

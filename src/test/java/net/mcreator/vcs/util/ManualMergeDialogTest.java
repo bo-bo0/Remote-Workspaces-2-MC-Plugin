@@ -90,8 +90,19 @@ class ManualMergeDialogTest extends SwingTestSupport {
 	}
 
 	@Test void emptyFileMergeDoesNotOpenDialog() {
-		VCSFileMergeDialog.show(null, List.of());
+		assertTrue(VCSFileMergeDialog.show(null, List.of()));
 		assertTrue(java.util.Arrays.stream(Window.getWindows()).noneMatch(Window::isShowing));
+	}
+
+	@ParameterizedTest
+	@ValueSource(booleans = { false, true })
+	void abortDiscardsTheDialogWithoutConfirmingMerge(boolean workspace) throws Exception {
+		List<MergeHandle<?>> handles = createHandles(workspace);
+		driveDialog(workspace, () -> showMerge(workspace, handles) ? "merged" : "aborted", dialog -> {
+			button(dialog, workspace ? "dialog.vcs.element_merge_all_remote"
+					: "dialog.vcs.file_merge_all_remote").doClick();
+			button(dialog, "dialog.vcs.merge_abort").doClick();
+		}, "aborted");
 	}
 
 	@Test void programmaticSelectionMatchesVisibleSelection() throws Exception {
@@ -110,13 +121,18 @@ class ManualMergeDialogTest extends SwingTestSupport {
 	private void runMerge(boolean workspace, List<MergeHandle<?>> handles, Consumer<JDialog> interaction)
 			throws Exception {
 		driveDialog(workspace, () -> {
-			showMerge(workspace, handles);
+			assertTrue(showMerge(workspace, handles));
 			return "merged";
 		}, interaction);
 	}
 
 	private void driveDialog(boolean workspace, java.util.concurrent.Callable<String> task,
 			Consumer<JDialog> interaction) throws Exception {
+		driveDialog(workspace, task, interaction, "merged");
+	}
+
+	private void driveDialog(boolean workspace, java.util.concurrent.Callable<String> task,
+			Consumer<JDialog> interaction, String expected) throws Exception {
 		AtomicReference<Throwable> failure = new AtomicReference<>();
 		AtomicReference<JDialog> shown = new AtomicReference<>();
 		CompletableFuture<String> result = new CompletableFuture<>();
@@ -134,7 +150,8 @@ class ManualMergeDialogTest extends SwingTestSupport {
 						assertTrue(dialog.isModal());
 						assertFalse(result.isDone());
 						interaction.accept(dialog);
-						button(dialog, prefix + "finish").doClick();
+						if (dialog.isDisplayable())
+							button(dialog, prefix + "finish").doClick();
 						assertFalse(dialog.isDisplayable());
 					} catch (Throwable ex) {
 						failure.set(ex);
@@ -157,7 +174,7 @@ class ManualMergeDialogTest extends SwingTestSupport {
 		worker.setDaemon(true);
 		worker.start();
 		try {
-			assertEquals("merged", result.get(10, TimeUnit.SECONDS));
+			assertEquals(expected, result.get(10, TimeUnit.SECONDS));
 			onSwingThread(() -> null);
 			assertNotNull(shown.get());
 			if (failure.get() != null)
@@ -191,12 +208,12 @@ class ManualMergeDialogTest extends SwingTestSupport {
 	}
 
 	@SuppressWarnings("unchecked")
-	private void showMerge(boolean workspace, List<MergeHandle<?>> handles) {
+	private boolean showMerge(boolean workspace, List<MergeHandle<?>> handles) {
 		if (workspace)
-			VCSWorkspaceMergeDialog.show(null, new WorkspaceMergeHandles(null, Set.of(), Set.of(), Set.of(),
+			return VCSWorkspaceMergeDialog.show(null, new WorkspaceMergeHandles(null, Set.of(), Set.of(), Set.of(),
 					Set.of((MergeHandle<String>) handles.get(0), (MergeHandle<String>) handles.get(1)), null));
 		else
-			VCSFileMergeDialog.show(null, handles.stream().map(handle -> (MergeHandle<FileSyncHandle>) handle)
+			return VCSFileMergeDialog.show(null, handles.stream().map(handle -> (MergeHandle<FileSyncHandle>) handle)
 					.toList());
 	}
 

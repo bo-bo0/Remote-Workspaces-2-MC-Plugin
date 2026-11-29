@@ -165,6 +165,18 @@ public class VCSCommits {
 				.setWorkingDirectoryMessage("MCreator excluded local changes").call();
 	}
 
+	public static void dropStash(Git git, RevCommit stash) throws GitAPIException {
+		if (stash == null)
+			return;
+		var stashes = new ArrayList<>(git.stashList().call());
+		for (int i = 0; i < stashes.size(); i++) {
+			if (stashes.get(i).equals(stash)) {
+				git.stashDrop().setStashRef(i).call();
+				break;
+			}
+		}
+	}
+
 	public static void restoreLocalChanges(Git git, RevCommit stash, String workspacePath, Set<String> generated)
 			throws IOException {
 		LocalChangesBackup.restore(git, stash, workspacePath, generated);

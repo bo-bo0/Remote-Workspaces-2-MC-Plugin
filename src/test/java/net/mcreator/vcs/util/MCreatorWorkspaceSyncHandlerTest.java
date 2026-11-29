@@ -454,6 +454,85 @@ class MCreatorWorkspaceSyncHandlerTest extends SwingTestSupport {
 		}
 	}
 
+	@ParameterizedTest
+	@ValueSource(strings = { "workspace", "extra", "file", "late" })
+	void abortRestoresWorkspaceEvenAfterEarlierConflictWasAccepted(String phase) throws Exception {
+		try (Git git = createRepository(); TestWorkspace workspace = new TestWorkspace(repository, "managed.txt", null)) {
+			Path file = workspace.getFileManager().getWorkspaceFile().toPath();
+			workspace.getWorkspaceSettings().setAuthor("base");
+			workspace.putMetadata("conflict", "base");
+			Files.writeString(file, WorkspaceFileManager.gson.toJson(workspace, Workspace.class));
+			Files.writeString(repository.resolve("custom.txt"), "base");
+			commit(git, "base");
+			git.checkout().setCreateBranch(true).setName("remote").call();
+			if (phase.equals("workspace") || phase.equals("late"))
+				workspace.getWorkspaceSettings().setAuthor("remote");
+			if (phase.equals("extra"))
+				workspace.putMetadata("conflict", "remote");
+			Files.writeString(file, WorkspaceFileManager.gson.toJson(workspace, Workspace.class));
+			Files.writeString(repository.resolve("custom.txt"), "remote");
+			Files.writeString(repository.resolve("incoming.txt"), "incoming");
+			RevCommit remote = commit(git, "remote");
+			git.checkout().setName("local").call();
+			workspace.getWorkspaceSettings().setAuthor("local");
+			workspace.putMetadata("conflict", "local");
+			String original = WorkspaceFileManager.gson.toJson(workspace, Workspace.class);
+			Workspace data = WorkspaceFileManager.gson.fromJson(original, Workspace.class);
+			Files.writeString(file, original);
+			Files.writeString(repository.resolve("custom.txt"), "local");
+			RevCommit local = commit(git, "local");
+			AtomicReference<Throwable> failure = new AtomicReference<>();
+			java.util.concurrent.atomic.AtomicInteger accepted = new java.util.concurrent.atomic.AtomicInteger();
+			Timer driver = onSwingThread(() -> {
+				Timer timer = new Timer(10, event -> {
+					for (Window window : Window.getWindows()) {
+						if (!(window instanceof JDialog dialog) || !dialog.isShowing())
+							continue;
+						boolean elementDialog = dialog.getTitle().equals(L10N.t("dialog.vcs.element_merge_manual_required"));
+						if (!elementDialog && !dialog.getTitle().equals(L10N.t("dialog.vcs.file_merge_manual_required")))
+							continue;
+						try {
+							if (phase.equals("late") && elementDialog) {
+								accepted.incrementAndGet();
+								button(dialog, "dialog.vcs.element_merge_all_remote").doClick();
+								button(dialog, "dialog.vcs.element_merge_finish").doClick();
+							} else {
+								((Timer) event.getSource()).stop();
+								if (phase.equals("late"))
+									assertEquals("remote", workspace.getWorkspaceSettings().getAuthor());
+								button(dialog, "dialog.vcs.merge_abort").doClick();
+							}
+						} catch (Throwable ex) {
+							failure.set(ex);
+							dialog.dispose();
+						}
+					}
+				});
+				timer.start();
+				return timer;
+			});
+			try (WorkspaceSyncBackup backup = new WorkspaceSyncBackup(git)) {
+				DialogProgressMonitor monitor = onSwingThread(() -> new DialogProgressMonitor(null, "Sync"));
+				assertThrows(SyncAbortedException.class, () -> DialogProgressMonitor.runTask(monitor, "AbortTest",
+						() -> sync(git, workspace, local, remote, false)));
+				if (failure.get() != null)
+					throw new AssertionError(failure.get());
+				backup.restore(workspace, data, file.toFile(), "test");
+				assertEquals(original, Files.readString(file));
+				assertEquals("local", workspace.getWorkspaceSettings().getAuthor());
+				assertEquals("local", workspace.getMetadata("conflict"));
+				assertEquals("local", Files.readString(repository.resolve("custom.txt")));
+				assertFalse(Files.exists(repository.resolve("incoming.txt")));
+				assertEquals(local, git.getRepository().resolve(Constants.HEAD));
+				assertTrue(git.status().call().isClean());
+				assertEquals(org.eclipse.jgit.lib.RepositoryState.SAFE, git.getRepository().getRepositoryState());
+				assertEquals(phase.equals("late") ? 1 : 0, accepted.get());
+			} finally {
+				onSwingThread(() -> { driver.stop(); return null; });
+			}
+		}
+	}
+
 	private SyncTwoRefsWithMerge.SyncResult sync(Git git, TestWorkspace workspace, RevCommit local, RevCommit remote,
 			boolean dryRun) throws Exception {
 		return SyncTwoRefsWithMerge.sync(git, local, remote,

@@ -44,7 +44,8 @@ public class DialogProgressMonitor implements ProgressMonitor {
 			try {
 				return task.call();
 			} catch (Exception ex) {
-				SwingUtilities.invokeLater(monitor::fail);
+				if (!(ex instanceof SyncAbortedException))
+					SwingUtilities.invokeLater(monitor::fail);
 				throw ex;
 			}
 		}) {

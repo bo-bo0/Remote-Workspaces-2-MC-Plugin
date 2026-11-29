@@ -81,6 +81,42 @@ class VCSRemoteSyncTest {
 		}
 	}
 
+	@Test void abortAfterFetchAndPartialResolutionRestoresUnsyncedAndShelvedWork() throws Exception {
+		try (Git server = server(); Git client = cloneRepository(server)) {
+			commit(server, "base.txt", "remote");
+			commit(server, "incoming.txt", "incoming");
+			Files.writeString(path(client, "previous.txt"), "previous stash");
+			RevCommit previous = VCSCommits.shelveLocalChanges(client, info);
+			RevCommit original = head(client);
+			Files.writeString(path(client, "base.txt"), "selected local");
+			client.add().addFilepattern("base.txt").call();
+			Files.writeString(path(client, "untracked.txt"), "excluded local");
+			byte[] index = Files.readAllBytes(client.getRepository().getIndexFile().toPath());
+			try (WorkspaceSyncBackup backup = new WorkspaceSyncBackup(client)) {
+				VCSCommits.commit(client, info).setMessage("selected").call();
+				RevCommit stash = VCSCommits.shelveLocalChanges(client, info);
+				assertNotNull(stash);
+				assertFalse(Files.exists(path(client, "untracked.txt")));
+				assertThrows(SyncAbortedException.class, () -> VCSCommits.fetchAndMerge(client, info, null, null,
+						(git, conflicts, handles, dryRun) -> {
+							assertTrue(conflicts);
+							assertEquals("incoming", Files.readString(path(client, "incoming.txt")));
+							Files.writeString(path(client, "base.txt"), "partial resolution");
+							throw new SyncAbortedException();
+						}));
+				backup.restore();
+				VCSCommits.dropStash(client, stash);
+			}
+			assertEquals(original, client.getRepository().resolve("HEAD"));
+			assertEquals("selected local", Files.readString(path(client, "base.txt")));
+			assertEquals("excluded local", Files.readString(path(client, "untracked.txt")));
+			assertFalse(Files.exists(path(client, "incoming.txt")));
+			assertArrayEquals(index, Files.readAllBytes(client.getRepository().getIndexFile().toPath()));
+			assertEquals(RepositoryState.SAFE, client.getRepository().getRepositoryState());
+			assertEquals(java.util.List.of(previous), client.stashList().call());
+		}
+	}
+
 	private Git server() throws Exception {
 		Git git = Git.init().setInitialBranch("local").setDirectory(directory.resolve("server").toFile()).call();
 		commit(git, "base.txt", "base");

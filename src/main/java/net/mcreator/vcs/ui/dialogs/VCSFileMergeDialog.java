@@ -33,17 +33,21 @@ import net.mcreator.vcs.util.diff.MergeHandle;
 import javax.swing.*;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 public class VCSFileMergeDialog {
 
-	public static void show(MCreator mcreator, List<MergeHandle<FileSyncHandle>> unmergedPaths) {
+	public static boolean show(MCreator mcreator, List<MergeHandle<FileSyncHandle>> unmergedPaths) {
 		if (unmergedPaths.isEmpty())
-			return;
+			return true;
 
-		ThreadUtil.runOnSwingThreadAndWait(() -> showDialog(mcreator, unmergedPaths));
+		AtomicBoolean accepted = new AtomicBoolean();
+		ThreadUtil.runOnSwingThreadAndWait(() -> showDialog(mcreator, unmergedPaths, accepted));
+		return accepted.get();
 	}
 
-	private static void showDialog(MCreator mcreator, List<MergeHandle<FileSyncHandle>> unmergedPaths) {
+	private static void showDialog(MCreator mcreator, List<MergeHandle<FileSyncHandle>> unmergedPaths,
+			AtomicBoolean accepted) {
 		MCreatorDialog dialog = new MCreatorDialog(mcreator, L10N.t("dialog.vcs.file_merge_manual_required"), true);
 		dialog.setClosable(false);
 
@@ -68,11 +72,20 @@ public class VCSFileMergeDialog {
 		scrollPane.setBorder(BorderFactory.createEmptyBorder(10, 0, 0, 0));
 
 		JButton finish = L10N.button("dialog.vcs.file_merge_finish");
-		finish.addActionListener(e -> dialog.dispose());
+		finish.addActionListener(e -> {
+			accepted.set(true);
+			dialog.dispose();
+		});
+		JButton abort = L10N.button("dialog.vcs.merge_abort");
+		abort.addActionListener(e -> dialog.dispose());
 
 		dialog.getContentPane().add("Center", scrollPane);
 		dialog.getContentPane().add("North", L10N.label("dialog.vcs.file_merge_manual_message"));
-		dialog.getContentPane().add("South", PanelUtils.centerInPanel(finish));
+		JPanel controls = new JPanel();
+		controls.setLayout(new BoxLayout(controls, BoxLayout.Y_AXIS));
+		controls.add(PanelUtils.centerInPanel(finish));
+		controls.add(PanelUtils.centerInPanel(abort));
+		dialog.getContentPane().add("South", controls);
 		dialog.setSize(600, 800);
 		dialog.setLocationRelativeTo(mcreator);
 		dialog.setVisible(true);

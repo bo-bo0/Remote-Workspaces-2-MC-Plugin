@@ -84,13 +84,7 @@ class LocalChangesBackup {
 					handle.writeTo(destination, ResultSide.LOCAL);
 				}
 			}
-			var stashes = new ArrayList<>(git.stashList().call());
-			for (int i = 0; i < stashes.size(); i++) {
-				if (stashes.get(i).equals(stash)) {
-					git.stashDrop().setStashRef(i).call();
-					break;
-				}
-			}
+			VCSCommits.dropStash(git, stash);
 		} catch (Exception ex) {
 			throw new IOException(L10N.t("dialog.vcs.changes.restore_failed", stash.getName()), ex);
 		}

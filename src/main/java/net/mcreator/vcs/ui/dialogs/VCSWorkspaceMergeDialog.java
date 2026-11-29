@@ -38,14 +38,17 @@ import javax.swing.*;
 import java.awt.*;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 public class VCSWorkspaceMergeDialog {
 
-	public static void show(MCreator mcreator, WorkspaceMergeHandles input) {
-		ThreadUtil.runOnSwingThreadAndWait(() -> showDialog(mcreator, input));
+	public static boolean show(MCreator mcreator, WorkspaceMergeHandles input) {
+		AtomicBoolean accepted = new AtomicBoolean();
+		ThreadUtil.runOnSwingThreadAndWait(() -> showDialog(mcreator, input, accepted));
+		return accepted.get();
 	}
 
-	private static void showDialog(MCreator mcreator, WorkspaceMergeHandles input) {
+	private static void showDialog(MCreator mcreator, WorkspaceMergeHandles input, AtomicBoolean accepted) {
 		MCreatorDialog dialog = new MCreatorDialog(mcreator, L10N.t("dialog.vcs.element_merge_manual_required"), true);
 		dialog.setClosable(false);
 
@@ -107,11 +110,20 @@ public class VCSWorkspaceMergeDialog {
 		scrollPane.setBorder(BorderFactory.createEmptyBorder(10, 0, 0, 0));
 
 		JButton finish = L10N.button("dialog.vcs.element_merge_finish");
-		finish.addActionListener(e -> dialog.dispose());
+		finish.addActionListener(e -> {
+			accepted.set(true);
+			dialog.dispose();
+		});
+		JButton abort = L10N.button("dialog.vcs.merge_abort");
+		abort.addActionListener(e -> dialog.dispose());
 
 		dialog.getContentPane().add("Center", scrollPane);
 		dialog.getContentPane().add("North", L10N.label("dialog.vcs.element_merge_manual_message"));
-		dialog.getContentPane().add("South", PanelUtils.centerInPanel(finish));
+		JPanel controls = new JPanel();
+		controls.setLayout(new BoxLayout(controls, BoxLayout.Y_AXIS));
+		controls.add(PanelUtils.centerInPanel(finish));
+		controls.add(PanelUtils.centerInPanel(abort));
+		dialog.getContentPane().add("South", controls);
 		dialog.setSize(600, 800);
 		dialog.setLocationRelativeTo(mcreator);
 		dialog.setVisible(true);
