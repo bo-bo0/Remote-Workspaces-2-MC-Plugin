@@ -17,8 +17,12 @@ allprojects {
 group = 'net.mcreator.vcs'
 version = new JsonSlurper().parse(file('src/main/resources/plugin.json')).version
 
-evaluationDependsOn(':MCreator')
 def mcreator = project(':MCreator')
+mcreator.plugins.withId('idea') {
+    mcreator.idea.project = rootProject.idea.project
+}
+evaluationDependsOn(':MCreator')
+
 // MCreator uses JBR with JCEF; a standard JDK cannot compile its Chromium UI.
 mcreator.java.toolchain.vendor = JvmVendorSpec.JETBRAINS
 java.toolchain.languageVersion = mcreator.java.toolchain.languageVersion
