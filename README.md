@@ -4,7 +4,7 @@
 
 A visual Git interface for MCreator!
 
-This plugin is the continuation of the old Remote workspaces support plugin, it aims to improve the original while trying to keep it as simple.
+This plugin is the continuation (and a fork) of the old Remote workspaces support plugin, it aims to improve the original while trying to keep it as simple.
 
 The core of the plugin was kept, but it was improved to be more user friendly. Some issues of the original plugin were also solved (problems that I discovered during testing and issues that were never closed on the original plugin repository).
 
