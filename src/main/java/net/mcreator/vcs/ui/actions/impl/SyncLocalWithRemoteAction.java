@@ -183,18 +183,24 @@ public class SyncLocalWithRemoteAction extends VCSAction {
 
 				// push local changes to remote in all cases
 				try {
-					DialogProgressMonitor.runTask(monitor, "SyncLocalWithRemote", () -> {
+					boolean pushed = DialogProgressMonitor.runTask(monitor, "SyncLocalWithRemote", () -> {
 						PushCommand pushCommand = git.push();
 						pushCommand.setCredentialsProvider(credentialsProvider);
 						pushCommand.setProgressMonitor(monitor);
 						pushCommand.setRemote("origin").add(git.getRepository().getBranch());
-						VCSCommits.checkPushResults(pushCommand.call());
-						return null;
+						return VCSCommits.checkPushResults(pushCommand.call());
 					});
 
 					BranchTrackingStatus trackingStatus = BranchTrackingStatus.of(git.getRepository(),
 							git.getRepository().getBranch());
-					if (trackingStatus != null) {
+					if (!pushed) {
+						actionRegistry.getMCreator().getStatusBar().setPersistentMessage(
+								L10N.t("statusbar.vcs.push.up_to_date"));
+						actionRegistry.getMCreator().setCursor(Cursor.getDefaultCursor());
+						JOptionPane.showMessageDialog(actionRegistry.getMCreator(),
+								L10N.t("statusbar.vcs.push.up_to_date"),
+								L10N.t("action.vcs.sync_with_remote_workspace.title"), JOptionPane.INFORMATION_MESSAGE);
+					} else if (trackingStatus != null) {
 						actionRegistry.getMCreator().getStatusBar().setPersistentMessage(
 								L10N.t("statusbar.vcs.sync_with_remote_workspace.diff_message",
 										trackingStatus.getAheadCount(), trackingStatus.getBehindCount()));

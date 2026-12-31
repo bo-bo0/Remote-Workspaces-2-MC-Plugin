@@ -16,6 +16,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -33,12 +34,37 @@ class VCSCommitsTest {
 			client.add().addFilepattern(".").call();
 			RevCommit local = VCSCommits.commit(client, info).setMessage("local").call();
 			for (int i = 0; i < 2; i++) {
-				VCSCommits.checkPushResults(client.push().setRemote(server.getRepository().getDirectory().toURI().toString())
-						.add("local").call());
+				assertEquals(i == 0, VCSCommits.checkPushResults(
+						client.push().setRemote(server.getRepository().getDirectory().toURI().toString())
+								.add("local").call()));
 				assertEquals(local, server.getRepository().resolve("refs/heads/local"));
 				assertTrue(client.status().call().isClean());
 			}
 		}
+	}
+
+	@Test void mixedPushResultsReportChangesWhenAnotherBranchIsAlreadyUpToDate() throws Exception {
+		try (Git server = Git.init().setBare(true).setDirectory(directory.resolve("server").toFile()).call();
+				Git client = Git.init().setInitialBranch("local")
+						.setDirectory(directory.resolve("client").toFile()).call()) {
+			Files.writeString(client.getRepository().getWorkTree().toPath().resolve("workspace.txt"), "local work");
+			client.add().addFilepattern(".").call();
+			RevCommit local = VCSCommits.commit(client, info).setMessage("local").call();
+			String remote = server.getRepository().getDirectory().toURI().toString();
+			assertTrue(VCSCommits.checkPushResults(client.push().setRemote(remote).add("local").call()));
+			client.branchCreate().setName("other").call();
+
+			assertTrue(VCSCommits.checkPushResults(client.push().setRemote(remote).add("local").add("other").call()));
+			assertFalse(VCSCommits.checkPushResults(client.push().setRemote(remote).add("local").add("other").call()));
+			assertEquals(local, server.getRepository().resolve("refs/heads/local"));
+			assertEquals(local, server.getRepository().resolve("refs/heads/other"));
+			assertEquals(local, client.getRepository().resolve("HEAD"));
+			assertTrue(client.status().call().isClean());
+		}
+	}
+
+	@Test void missingPushResultsRemainAnError() {
+		assertThrows(IOException.class, () -> VCSCommits.checkPushResults(List.of()));
 	}
 
 	@Test void rejectedPushReportsFailureAndPreservesBothRepositories() throws Exception {

@@ -38,6 +38,7 @@ import org.eclipse.jgit.lib.Ref;
 import org.eclipse.jgit.lib.RepositoryState;
 import org.eclipse.jgit.merge.MergeMessageFormatter;
 import org.eclipse.jgit.revwalk.RevCommit;
+import org.eclipse.jgit.revwalk.RevWalk;
 import org.eclipse.jgit.transport.CredentialsProvider;
 import org.eclipse.jgit.transport.FetchResult;
 import org.eclipse.jgit.transport.PushResult;
@@ -75,11 +76,13 @@ public class VCSCommits {
 
 	public record RemoteSyncResult(String mergeMessage, boolean requiredCustomMergeHandler) {}
 
-	public static void checkPushResults(Iterable<PushResult> results) throws IOException {
+	public static boolean checkPushResults(Iterable<PushResult> results) throws IOException {
 		boolean hasUpdates = false;
+		boolean changed = false;
 		for (PushResult result : results) {
 			for (RemoteRefUpdate update : result.getRemoteUpdates()) {
 				hasUpdates = true;
+				changed |= update.getStatus() == RemoteRefUpdate.Status.OK;
 				if (update.getStatus() != RemoteRefUpdate.Status.OK
 						&& update.getStatus() != RemoteRefUpdate.Status.UP_TO_DATE)
 					throw new IOException(update.getRemoteName() + ": " + update.getStatus()
@@ -88,6 +91,14 @@ public class VCSCommits {
 		}
 		if (!hasUpdates)
 			throw new IOException("Git push returned no ref updates");
+		return changed;
+	}
+
+	public static boolean isAlreadyUpToDate(Git git, ObjectId remote) throws IOException {
+		try (RevWalk walk = new RevWalk(git.getRepository())) {
+			return walk.isMergedInto(walk.parseCommit(remote),
+					walk.parseCommit(git.getRepository().resolve(Constants.HEAD)));
+		}
 	}
 
 	public static CommitCommand commit(Git git, VCSInfo info) {

@@ -87,6 +87,16 @@ public class SyncRemoteToLocalAction extends VCSAction {
 					return;
 				}
 
+				if (VCSCommits.isAlreadyUpToDate(git, fetchHead)) {
+					actionRegistry.getMCreator().getStatusBar().setPersistentMessage(
+							L10N.t("statusbar.vcs.pull.up_to_date"));
+					actionRegistry.getMCreator().setCursor(Cursor.getDefaultCursor());
+					JOptionPane.showMessageDialog(actionRegistry.getMCreator(),
+							L10N.t("statusbar.vcs.pull.up_to_date"), L10N.t("action.vcs.pull.title"),
+							JOptionPane.INFORMATION_MESSAGE);
+					return;
+				}
+
 				// stash local changes
 				git.rm().addFilepattern(".").call();
 				git.add().addFilepattern(".").call();

@@ -38,6 +38,7 @@ class VCSRemoteSyncTest {
 			});
 
 			assertNotNull(result);
+			assertTrue(VCSCommits.isAlreadyUpToDate(client, remote));
 			assertTrue(processed.get());
 			assertFalse(result.requiredCustomMergeHandler());
 			assertEquals(remote, server.getRepository().resolve("HEAD"));
@@ -63,6 +64,46 @@ class VCSRemoteSyncTest {
 				assertEquals(before, client.getRepository().resolve("HEAD"));
 				assertTrue(client.status().call().isClean());
 			}
+		}
+	}
+
+	@ParameterizedTest
+	@ValueSource(booleans = { false, true })
+	void upToDateCheckDetectsIncomingCommitsWhenBehindOrDiverged(boolean diverged) throws Exception {
+		try (Git server = server(); Git client = cloneRepository(server)) {
+			RevCommit remote = commit(server, "remote.txt", "remote work");
+			RevCommit local = diverged ? commit(client, "local.txt", "local work") : head(client);
+			client.fetch().setRemote("origin").call();
+
+			assertFalse(VCSCommits.isAlreadyUpToDate(client, remote));
+
+			assertEquals(local, client.getRepository().resolve("HEAD"));
+			assertFalse(Files.exists(path(client, "remote.txt")));
+			assertTrue(client.status().call().isClean());
+		}
+	}
+
+	@ParameterizedTest
+	@ValueSource(booleans = { false, true })
+	void upToDateCheckPreservesLocalFilesAndIndexWhenEqualOrAhead(boolean ahead) throws Exception {
+		try (Git server = server(); Git client = cloneRepository(server)) {
+			RevCommit remote = head(server);
+			RevCommit local = ahead ? commit(client, "local.txt", "local commit") : head(client);
+			Files.writeString(path(client, "base.txt"), "staged work");
+			client.add().addFilepattern("base.txt").call();
+			Files.writeString(path(client, "base.txt"), "unstaged work");
+			Files.writeString(path(client, "untracked.txt"), "untracked work");
+			byte[] index = Files.readAllBytes(client.getRepository().getIndexFile().toPath());
+
+			assertTrue(VCSCommits.isAlreadyUpToDate(client, remote));
+
+			assertEquals(local, client.getRepository().resolve("HEAD"));
+			assertEquals(remote, server.getRepository().resolve("HEAD"));
+			assertArrayEquals(index, Files.readAllBytes(client.getRepository().getIndexFile().toPath()));
+			assertEquals("unstaged work", Files.readString(path(client, "base.txt")));
+			assertEquals("untracked work", Files.readString(path(client, "untracked.txt")));
+			assertTrue(client.stashList().call().isEmpty());
+			assertEquals(RepositoryState.SAFE, client.getRepository().getRepositoryState());
 		}
 	}
 
