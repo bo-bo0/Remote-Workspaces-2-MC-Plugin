@@ -105,7 +105,8 @@ public class WorkspaceVCS {
 			if (!DialogProgressMonitor.runTask(monitor, "WorkspaceVCS-ValidateRemote",
 					() -> Git.lsRemoteRepository().setRemote(vcsInfo.getRemote())
 							.setCredentialsProvider(credentials).call()).isEmpty()) {
-				JOptionPane.showMessageDialog(parent, L10N.t("dialog.vcs.setup.workspace_folder_not_empty.message"),
+				JOptionPane.showMessageDialog(parent, L10N.t("dialog.vcs.setup.workspace_folder_not_empty.message",
+						L10N.t("dialog.workspace_selector.clone")),
 						L10N.t("dialog.vcs.setup.workspace_folder_not_empty.title"), JOptionPane.ERROR_MESSAGE);
 				return false;
 			}
