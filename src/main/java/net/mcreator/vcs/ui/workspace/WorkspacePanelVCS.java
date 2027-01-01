@@ -33,11 +33,13 @@ import net.mcreator.vcs.ui.actions.VCSActionRegistry;
 import net.mcreator.vcs.ui.actions.impl.SetupVCSAction;
 import net.mcreator.vcs.ui.component.BranchesPopup;
 import net.mcreator.vcs.util.DialogProgressMonitor;
+import net.mcreator.vcs.util.GSONClone;
+import net.mcreator.vcs.util.HistoryWorkspaceRestore;
 import net.mcreator.vcs.util.VCSCommits;
 import net.mcreator.vcs.util.VCSBranches;
 import net.mcreator.vcs.util.VCSHistory;
 import net.mcreator.vcs.workspace.WorkspaceVCS;
-import net.mcreator.workspace.TerribleWorkspaceHacks;
+import net.mcreator.workspace.settings.WorkspaceSettings;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.eclipse.jgit.api.Git;
@@ -277,6 +279,9 @@ public class WorkspacePanelVCS extends AbstractWorkspacePanel {
 				Git git = workspaceVCS.getGit();
 				if (!VCSHistory.isInCurrentHistory(git, commit))
 					throw new IOException("Selected commit is no longer in the current branch history");
+				HistoryWorkspaceRestore.validate(git, commit, workspacePanel.getMCreator().getWorkspace());
+				WorkspaceSettings previousSettings = GSONClone.deepClone(
+						workspacePanel.getMCreator().getWorkspace().getWorkspaceSettings(), WorkspaceSettings.class);
 				// track all so they can be stashed properly
 				pd.addProgressUnit(pu = new ProgressDialog.ProgressUnit(
 						L10N.t("workspace.vcs.jump_to_selected_commit.stashing")));
@@ -321,7 +326,7 @@ public class WorkspacePanelVCS extends AbstractWorkspacePanel {
 				} catch (EmptyCommitException ignored) {
 				}
 
-				TerribleWorkspaceHacks.reloadFromFS(workspacePanel.getMCreator().getWorkspace());
+				HistoryWorkspaceRestore.reconcile(workspacePanel.getMCreator(), previousSettings);
 				ThreadUtil.runOnSwingThreadAndWait(() -> {
 					workspacePanel.reloadWorkspaceTab();
 					workspacePanel.getMCreator().getActionRegistry().buildWorkspace.doAction();
@@ -330,6 +335,12 @@ public class WorkspacePanelVCS extends AbstractWorkspacePanel {
 				LOG.error("Checkout failed!", ex);
 				if (pu != null)
 					ThreadUtil.runOnSwingThreadAndWait(pu::markStateError);
+				ThreadUtil.runOnSwingThreadAndWait(() -> {
+					if (workspacePanel.getMCreator().isDisplayable())
+						JOptionPane.showMessageDialog(workspacePanel.getMCreator(),
+								L10N.t("dialog.vcs.history_restore.failed", ex.getMessage()),
+								L10N.t("workspace.vcs.jump_to_selected_commit"), JOptionPane.ERROR_MESSAGE);
+				});
 			} finally {
 				pd.hideDialog();
 			}
