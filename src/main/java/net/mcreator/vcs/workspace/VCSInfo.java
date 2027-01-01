@@ -2,7 +2,7 @@
  * MCreator VCS plugin
  * Copyright (C) 2020 Pylo and contributors
  * Copyright (C) 2023, Defeatomizer
- * Copyright (C) 2026, bo bo
+ * Copyright (C) 2027, bo bo
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -25,6 +25,7 @@ import net.mcreator.io.FileIO;
 import net.mcreator.io.PasswordVault;
 import net.mcreator.ui.init.L10N;
 import net.mcreator.vcs.util.DialogProgressMonitor;
+import net.mcreator.vcs.util.RemoteCredentialsProvider;
 import net.mcreator.vcs.util.SshCredentialsProvider;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -33,7 +34,6 @@ import org.eclipse.jgit.api.LsRemoteCommand;
 import org.eclipse.jgit.lib.PersonIdent;
 import org.eclipse.jgit.transport.CredentialsProvider;
 import org.eclipse.jgit.transport.URIish;
-import org.eclipse.jgit.transport.UsernamePasswordCredentialsProvider;
 
 import javax.annotation.Nonnull;
 import javax.swing.*;
@@ -146,15 +146,15 @@ import java.util.UUID;
 	}
 
 	public CredentialsProvider getCredentialsProvider(File workspaceFolder, Window parent) {
-		return isSsh() ? new SshCredentialsProvider(parent)
-				: new UsernamePasswordCredentialsProvider(username, getPassword(workspaceFolder, parent));
+		return new RemoteCredentialsProvider(remote, username, () -> getPassword(workspaceFolder, parent),
+				new SshCredentialsProvider(parent));
 	}
 
 	public boolean isValid(Window parent) throws Exception {
 		LsRemoteCommand cloneCommand = Git.lsRemoteRepository();
 		cloneCommand.setRemote(getRemote());
-		cloneCommand.setCredentialsProvider(isSsh() ? new SshCredentialsProvider(parent)
-				: new UsernamePasswordCredentialsProvider(getUsername(), password));
+		cloneCommand.setCredentialsProvider(new RemoteCredentialsProvider(remote, username, () -> password,
+				new SshCredentialsProvider(parent)));
 		DialogProgressMonitor monitor = new DialogProgressMonitor(parent,
 				L10N.t("dialog.vcs.setup_remote_workspace_details"));
 		return DialogProgressMonitor.runTask(monitor, "VCSInfo-Validate", () -> {

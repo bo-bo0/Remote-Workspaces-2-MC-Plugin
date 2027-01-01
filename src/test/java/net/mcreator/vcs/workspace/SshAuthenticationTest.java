@@ -44,6 +44,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import javax.swing.*;
 import java.awt.*;
@@ -150,7 +152,9 @@ class SshAuthenticationTest extends SwingTestSupport {
 			throw new AssertionError(failure.get());
 	}
 
-	@Test void validationClonePushFetchAndPullUseEncryptedSshKeyAndConfiguredUser() throws Exception {
+	@ParameterizedTest
+	@ValueSource(booleans = { false, true })
+	void validationClonePushFetchAndPullUseEncryptedSshKeyAndConfiguredUser(boolean httpsConnection) throws Exception {
 		try (Git seed = Git.init().setDirectory(directory.resolve("seed").toFile())
 				.setInitialBranch("master").call()) {
 			Files.writeString(directory.resolve("seed/important.txt"), "original work\n");
@@ -162,19 +166,21 @@ class SshAuthenticationTest extends SwingTestSupport {
 		byte[] trustedHosts = Files.readAllBytes(knownHosts);
 		boolean valid = onSwingThread(info::isValid);
 		assertTrue(valid);
+		VCSInfo connection = httpsConnection
+				? new VCSInfo("https://example.invalid/repo.git", "account", "workspace-token", false) : info;
 		try (Git clone = Git.cloneRepository().setURI(info.getRemote())
 				.setDirectory(directory.resolve("clone").toFile())
-				.setCredentialsProvider(info.getCredentialsProvider(directory.toFile(), null)).call()) {
+				.setCredentialsProvider(connection.getCredentialsProvider(directory.toFile(), null)).call()) {
 			assertEquals("original work\n", Files.readString(directory.resolve("clone/important.txt")).replace("\r\n", "\n"));
 			Files.writeString(directory.resolve("clone/new.txt"), "new work\n");
 			clone.add().addFilepattern(".").call();
 			var commit = clone.commit().setMessage("new work").setAuthor("Test", "test@example.com")
 					.setCommitter("Test", "test@example.com").call();
 			clone.push().setRemote("origin").add("master")
-					.setCredentialsProvider(info.getCredentialsProvider(directory.toFile(), null)).call();
+					.setCredentialsProvider(connection.getCredentialsProvider(directory.toFile(), null)).call();
 			assertEquals(commit, remote.getRepository().resolve(Constants.HEAD));
-			clone.fetch().setCredentialsProvider(info.getCredentialsProvider(directory.toFile(), null)).call();
-			assertTrue(clone.pull().setCredentialsProvider(info.getCredentialsProvider(directory.toFile(), null))
+			clone.fetch().setCredentialsProvider(connection.getCredentialsProvider(directory.toFile(), null)).call();
+			assertTrue(clone.pull().setCredentialsProvider(connection.getCredentialsProvider(directory.toFile(), null))
 					.call().isSuccessful());
 			assertTrue(clone.status().call().isClean());
 		}

@@ -19,13 +19,12 @@
 package net.mcreator.vcs.workspace;
 
 import net.mcreator.vcs.SwingTestSupport;
-import net.mcreator.vcs.util.SshCredentialsProvider;
+import net.mcreator.vcs.util.RemoteCredentialsProvider;
 import net.mcreator.workspace.Workspace;
 import net.mcreator.workspace.settings.WorkspaceSettings;
 import org.eclipse.jgit.api.Git;
 import org.eclipse.jgit.transport.CredentialItem;
 import org.eclipse.jgit.transport.URIish;
-import org.eclipse.jgit.transport.UsernamePasswordCredentialsProvider;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -47,7 +46,7 @@ class VCSInfoTest extends SwingTestSupport {
 	void sshUsesInteractiveKeyAuthenticationWithoutAccountPassword(String remote) {
 		var info = new VCSInfo(remote, "account-name", null, true);
 		assertTrue(info.isSsh());
-		assertInstanceOf(SshCredentialsProvider.class, info.getCredentialsProvider(directory.toFile(), null));
+		assertInstanceOf(RemoteCredentialsProvider.class, info.getCredentialsProvider(directory.toFile(), null));
 	}
 
 	@ParameterizedTest
@@ -60,7 +59,7 @@ class VCSInfoTest extends SwingTestSupport {
 	@Test void httpsPreservesUsernameAndTokenAuthentication() throws Exception {
 		var info = new VCSInfo("https://github.com/owner/repo.git", "account-name", "test-token", false);
 		var provider = info.getCredentialsProvider(directory.toFile(), null);
-		assertInstanceOf(UsernamePasswordCredentialsProvider.class, provider);
+		assertInstanceOf(RemoteCredentialsProvider.class, provider);
 		var username = new CredentialItem.Username();
 		var password = new CredentialItem.Password();
 		assertTrue(provider.get(new URIish(info.getRemote()), username, password));

@@ -1,6 +1,6 @@
 /*
  * MCreator VCS plugin
- * Copyright (C) 2026, bo bo
+ * Copyright (C) 2027, bo bo
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -53,7 +53,7 @@ public class SshCredentialsProvider extends CredentialsProvider {
 
 	@Override public boolean get(URIish uri, CredentialItem... items) throws UnsupportedCredentialItem {
 		if (!supports(items))
-			throw new UnsupportedCredentialItem(uri, "Unsupported SSH credential request");
+			throw new UnsupportedCredentialItem(uri, "Unsupported credential request");
 		AtomicBoolean accepted = new AtomicBoolean();
 		ThreadUtil.runOnSwingThreadAndWait(() -> accepted.set(prompt(uri, items)));
 		return accepted.get();
@@ -61,7 +61,7 @@ public class SshCredentialsProvider extends CredentialsProvider {
 
 	private boolean prompt(URIish uri, CredentialItem[] items) {
 		JPanel panel = new JPanel(new GridLayout(0, 1, 5, 5));
-		panel.add(new JLabel(uri.getHost()));
+		panel.add(new JLabel(uri.setPass(null).toString()));
 		Map<CredentialItem, JComponent> fields = new LinkedHashMap<>();
 		for (CredentialItem item : items) {
 			JTextArea message = new JTextArea(item.getPromptText());
