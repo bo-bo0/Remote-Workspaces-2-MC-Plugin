@@ -1,6 +1,6 @@
 /*
  * MCreator VCS plugin
- * Copyright (C) 2026, bo bo
+ * Copyright (C) 2027, bo bo
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -52,7 +52,7 @@ public class VCSCommits {
 	public static RemoteSyncResult fetchAndMerge(Git git, VCSInfo info, CredentialsProvider credentials,
 			ProgressMonitor monitor, ICustomSyncHandler handler) throws GitAPIException, IOException {
 		// next we check if there are any commits on the remote
-		FetchResult fetch = git.fetch().setRemote("origin").setCredentialsProvider(credentials)
+		FetchResult fetch = git.fetch().setRemote(VCSBranches.syncTarget(git).remote()).setCredentialsProvider(credentials)
 				.setProgressMonitor(monitor).call();
 		ObjectId remote = remoteHead(git, fetch);
 		if (remote == null)

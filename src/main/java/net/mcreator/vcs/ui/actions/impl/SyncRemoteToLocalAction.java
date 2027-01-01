@@ -2,7 +2,7 @@
  * MCreator VCS plugin
  * Copyright (C) 2020 Pylo and contributors
  * Copyright (C) 2023, Defeatomizer
- * Copyright (C) 2026, bo bo
+ * Copyright (C) 2027, bo bo
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -75,7 +75,7 @@ public class SyncRemoteToLocalAction extends VCSAction {
 			try {
 				// first we fetch remote changes
 				FetchResult fetchResult = DialogProgressMonitor.runTask(monitor, "SyncRemoteToLocal-Fetch",
-						() -> git.fetch().setRemote("origin").setCredentialsProvider(credentialsProvider)
+						() -> git.fetch().setRemote(VCSBranches.syncTarget(git).remote()).setCredentialsProvider(credentialsProvider)
 								.setProgressMonitor(monitor).call());
 
 				// check if we fetched anything

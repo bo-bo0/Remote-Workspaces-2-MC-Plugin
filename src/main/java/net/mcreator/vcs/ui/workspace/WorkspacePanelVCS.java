@@ -2,7 +2,7 @@
  * MCreator VCS plugin
  * Copyright (C) 2020 Pylo and contributors
  * Copyright (C) 2023, Defeatomizer
- * Copyright (C) 2026, bo bo
+ * Copyright (C) 2027, bo bo
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -139,13 +139,15 @@ public class WorkspacePanelVCS extends AbstractWorkspacePanel {
 			try {
 				DialogProgressMonitor monitor = new DialogProgressMonitor(workspacePanel.getMCreator(),
 						L10N.t("dialog.vcs.branches_popup.fetch_branches"));
-				DialogProgressMonitor.runTask(monitor, "WorkspacePanelVCS-FetchBranches",
-						() -> workspaceVCS.getGit().fetch().setRemote("origin").setRemoveDeletedRefs(true)
-								.setCredentialsProvider(workspaceVCS.getCredentialsProvider(
-										workspacePanel.getMCreator().getWorkspaceFolder(),
-										workspacePanel.getMCreator())).setProgressMonitor(monitor).call());
+				CredentialsProvider credentials = workspaceVCS.getCredentialsProvider(
+						workspacePanel.getMCreator().getWorkspaceFolder(), workspacePanel.getMCreator());
+				DialogProgressMonitor.runTask(monitor, "WorkspacePanelVCS-FetchBranches", () -> {
+					VCSBranches.fetchAll(workspaceVCS.getGit(), credentials, monitor);
+					return null;
+				});
 			} catch (Exception ex) {
 				LOG.error("Failed to fetch branches", ex);
+				BranchesPopup.showError(workspacePanel.getMCreator(), "dialog.vcs.branches_popup.fetch_branches", ex);
 			}
 		});
 		deleteBranch.addActionListener(e -> new BranchesPopup(workspaceVCS, workspacePanel.getMCreator(), ref -> {
@@ -165,6 +167,7 @@ public class WorkspacePanelVCS extends AbstractWorkspacePanel {
 					workspacePanel.reloadWorkspaceTab();
 				} catch (Exception er) {
 					LOG.error("Failed to delete branch", er);
+					BranchesPopup.showError(workspacePanel.getMCreator(), "dialog.vcs.branches_popup.delete_branch", er);
 				}
 			}
 		}).show(deleteBranch, 4, 20));

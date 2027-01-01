@@ -2,7 +2,7 @@
  * MCreator VCS plugin
  * Copyright (C) 2020 Pylo and contributors
  * Copyright (C) 2023, Defeatomizer
- * Copyright (C) 2026, bo bo
+ * Copyright (C) 2027, bo bo
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -38,7 +38,6 @@ import net.mcreator.workspace.settings.WorkspaceSettingsChange;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.eclipse.jgit.api.Git;
-import org.eclipse.jgit.api.PushCommand;
 import org.eclipse.jgit.api.Status;
 import org.eclipse.jgit.api.errors.EmptyCommitException;
 import org.eclipse.jgit.lib.*;
@@ -184,11 +183,8 @@ public class SyncLocalWithRemoteAction extends VCSAction {
 				// push local changes to remote in all cases
 				try {
 					boolean pushed = DialogProgressMonitor.runTask(monitor, "SyncLocalWithRemote", () -> {
-						PushCommand pushCommand = git.push();
-						pushCommand.setCredentialsProvider(credentialsProvider);
-						pushCommand.setProgressMonitor(monitor);
-						pushCommand.setRemote("origin").add(git.getRepository().getBranch());
-						return VCSCommits.checkPushResults(pushCommand.call());
+						return VCSBranches.push(git, VCSBranches.currentBranch(git), VCSBranches.syncTarget(git),
+								credentialsProvider, monitor);
 					});
 
 					BranchTrackingStatus trackingStatus = BranchTrackingStatus.of(git.getRepository(),

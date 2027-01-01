@@ -20,6 +20,26 @@ class VCSRemoteSyncTest {
 	@TempDir Path directory;
 	private final VCSInfo info = new VCSInfo("", "", null, true);
 
+	@Test void synchronizationUsesTrackedRemoteAndRemoteBranchWhenLocalNameDiffers() throws Exception {
+		try (Git server = server(); Git client = Git.cloneRepository()
+				.setURI(server.getRepository().getWorkTree().toURI().toString()).setRemote("team/server")
+				.setDirectory(directory.resolve("client").toFile()).call()) {
+			client.branchRename().setNewName("feature/local").call();
+			client.getRepository().getConfig().setString("remote", "origin", "url", directory.resolve("missing").toUri().toString());
+			RevCommit incoming = commit(server, "incoming.txt", "incoming");
+			server.checkout().setCreateBranch(true).setName("parking").call();
+			assertNotNull(VCSCommits.fetchAndMerge(client, info, null, null,
+					(git, conflicts, handles, dryRun) -> false));
+			assertEquals(incoming, client.getRepository().resolve("HEAD"));
+			RevCommit outgoing = commit(client, "outgoing.txt", "outgoing");
+			assertTrue(VCSBranches.push(client, VCSBranches.currentBranch(client), VCSBranches.syncTarget(client), null, null));
+			assertEquals(outgoing, server.getRepository().resolve("refs/heads/local"));
+			assertNull(server.getRepository().exactRef("refs/heads/feature/local"));
+			assertEquals("feature/local", client.getRepository().getBranch());
+			assertEquals("incoming", Files.readString(path(client, "incoming.txt")));
+		}
+	}
+
 	@ParameterizedTest
 	@ValueSource(booleans = { false, true })
 	void cleanWorkspaceFetchesAndMergesRemoteCommits(boolean diverged) throws Exception {

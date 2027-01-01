@@ -2,7 +2,7 @@
  * MCreator VCS plugin
  * Copyright (C) 2020 Pylo and contributors
  * Copyright (C) 2023, Defeatomizer
- * Copyright (C) 2026, bo bo
+ * Copyright (C) 2027, bo bo
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -26,20 +26,18 @@ import net.mcreator.ui.init.L10N;
 import net.mcreator.vcs.ui.actions.impl.BranchSwitchAction;
 import net.mcreator.vcs.workspace.WorkspaceVCS;
 import net.mcreator.vcs.util.DialogProgressMonitor;
-import net.mcreator.vcs.util.VCSCommits;
+import net.mcreator.vcs.util.VCSBranches;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
-import org.eclipse.jgit.api.CreateBranchCommand;
 import org.eclipse.jgit.api.Git;
 import org.eclipse.jgit.api.ListBranchCommand;
-import org.eclipse.jgit.api.errors.GitAPIException;
+import org.eclipse.jgit.lib.BranchConfig;
+import org.eclipse.jgit.lib.Constants;
 import org.eclipse.jgit.lib.Ref;
-import org.eclipse.jgit.transport.RefSpec;
 import org.eclipse.jgit.transport.CredentialsProvider;
 
 import javax.swing.*;
 import java.awt.*;
-import java.io.IOException;
 import java.util.List;
 import java.util.function.Consumer;
 
@@ -62,17 +60,14 @@ public class BranchesPopup extends JPopupMenu {
 						newBranchName = RegistryNameFixer.fix(newBranchName);
 						if (!newBranchName.isEmpty()) {
 							try {
-								git.branchCreate().setName(newBranchName)
-										.setUpstreamMode(CreateBranchCommand.SetupUpstreamMode.SET_UPSTREAM)
-										.setStartPoint(git.getRepository().getFullBranch()).call();
-								git.checkout().setName(newBranchName).call();
+								String remote = VCSBranches.create(git, newBranchName);
 
 								mcreator.getWorkspacePanel().reloadWorkspaceTab();
 
 								try { // try to push if remote exists
-									if (git.getRepository().getRemoteNames().contains("origin")) {
+									if (remote != null) {
 										CredentialsProvider credentials = workspaceVCS.getCredentialsProvider(mcreator.getWorkspaceFolder(), mcreator);
-										pushBranch(git, newBranchName, credentials, mcreator);
+										pushBranch(git, newBranchName, remote, credentials, mcreator);
 									}
 								} catch (Exception ex) {
 									LOG.error("Failed to push new branch", ex);
@@ -80,8 +75,9 @@ public class BranchesPopup extends JPopupMenu {
 											L10N.t("dialog.vcs.sync_with_remote_workspace.push_fail.message", ex.getMessage()),
 											L10N.t("dialog.vcs.sync_with_remote_workspace.push_fail.title"), JOptionPane.ERROR_MESSAGE);
 								}
-							} catch (GitAPIException | IOException er) {
+							} catch (Exception er) {
 								LOG.error("Failed to create branch", er);
+								showError(mcreator, "dialog.vcs.branches_popup.new_branch.title", er);
 							}
 						} else {
 							JOptionPane.showMessageDialog(mcreator,
@@ -103,10 +99,22 @@ public class BranchesPopup extends JPopupMenu {
 						newName = RegistryNameFixer.fix(newName);
 						if (!newName.isEmpty()) {
 							try {
-								git.branchRename().setNewName(newName).call();
-								mcreator.getWorkspacePanel().reloadWorkspaceTab();
-							} catch (GitAPIException er) {
+								BranchConfig tracking = new BranchConfig(git.getRepository().getConfig(), VCSBranches.currentBranch(git));
+								CredentialsProvider credentials = tracking.getRemote() != null && tracking.getMerge() != null
+										&& !".".equals(tracking.getRemote())
+										? workspaceVCS.getCredentialsProvider(mcreator.getWorkspaceFolder(), mcreator) : null;
+								DialogProgressMonitor monitor = new DialogProgressMonitor(mcreator,
+										L10N.t("dialog.vcs.branches_popup.rename_branch.title"));
+								String name = newName;
+								DialogProgressMonitor.runTask(monitor, "BranchesPopup-RenameBranch", () -> {
+									VCSBranches.rename(git, name, credentials, monitor);
+									return null;
+								});
+							} catch (Exception er) {
 								LOG.error("Failed to rename branch", er);
+								showError(mcreator, "dialog.vcs.branches_popup.rename_branch.title", er);
+							} finally {
+								mcreator.getWorkspacePanel().reloadWorkspaceTab();
 							}
 						} else {
 							JOptionPane.showMessageDialog(mcreator,
@@ -140,19 +148,27 @@ public class BranchesPopup extends JPopupMenu {
 				}
 				add(menuItem);
 			}
-		} catch (Exception ignored) {
+		} catch (Exception ex) {
+			LOG.error("Failed to load branch menu", ex);
+			removeAll();
+			showError(mcreator, "dialog.vcs.branches_popup.fetch_branches", ex);
 		}
 	}
 
-	static void pushBranch(Git git, String branchName, CredentialsProvider credentials, Window parent) throws Exception {
+	static void pushBranch(Git git, String branchName, String remote, CredentialsProvider credentials, Window parent) throws Exception {
 		DialogProgressMonitor monitor = new DialogProgressMonitor(parent,
 				L10N.t("dialog.vcs.branches_popup.new_branch.title"));
 		DialogProgressMonitor.runTask(monitor, "BranchesPopup-PushBranch", () -> {
-			VCSCommits.checkPushResults(git.push().setRemote("origin")
-					.setRefSpecs(new RefSpec(branchName + ":" + branchName))
-					.setCredentialsProvider(credentials).setProgressMonitor(monitor).call());
+			VCSBranches.push(git, branchName, new VCSBranches.RemoteBranch(remote, Constants.R_HEADS + branchName),
+					credentials, monitor);
 			return null;
 		});
+	}
+
+	public static void showError(Component parent, String title, Exception ex) {
+		String reason = ex.getMessage() != null ? ex.getMessage() : ex.toString();
+		JOptionPane.showMessageDialog(parent, L10N.t("dialog.vcs.branches_popup.failed.message", reason),
+				L10N.t(title), JOptionPane.ERROR_MESSAGE);
 	}
 
 }

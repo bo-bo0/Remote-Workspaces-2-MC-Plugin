@@ -31,6 +31,9 @@ public abstract class SwingTestSupport {
 		Field translations = L10N.class.getDeclaredField("rb");
 		translations.setAccessible(true);
 		translations.set(null, ResourceBundle.getBundle("lang.texts"));
+		Field englishTranslations = L10N.class.getDeclaredField("rb_en");
+		englishTranslations.setAccessible(true);
+		englishTranslations.set(null, ResourceBundle.getBundle("lang.texts"));
 		Field imageCache = UIRES.class.getDeclaredField("THEME_CACHE");
 		imageCache.setAccessible(true);
 		@SuppressWarnings("unchecked") Map<String, ImageIcon> icons = (Map<String, ImageIcon>) imageCache.get(null);
