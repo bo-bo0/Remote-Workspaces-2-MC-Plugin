@@ -13,6 +13,8 @@ import org.eclipse.jgit.revwalk.RevCommit;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import javax.swing.*;
 import java.awt.Component;
@@ -42,6 +44,69 @@ class LocalChangesTest extends SwingTestSupport {
 			{"name":"Creature","metadata":{"files":["src/Creature.java"]}}],
 			"sound_elements":[{"name":"dragon_roar","files":["roar"]}],"language_map":{"en_us":{"custom":"new"}}}
 			""";
+
+	@ParameterizedTest @ValueSource(strings = { "master", "main", "feature/initial" })
+	void firstSynchronizationCreatesAndPublishesInitialCommitWithCheckpoint(String branch,
+			@TempDir Path remoteDirectory) throws Exception {
+		try (Git git = Git.init().setInitialBranch(branch).setDirectory(directory.toFile()).call();
+				Git remote = Git.init().setBare(true).setInitialBranch(branch).setDirectory(remoteDirectory.toFile()).call()) {
+			git.remoteAdd().setName("origin").setUri(new org.eclipse.jgit.transport.URIish(remoteDirectory.toUri().toString())).call();
+			git.getRepository().getConfig().setString("branch", "master", "remote", "origin");
+			git.getRepository().getConfig().setString("branch", "master", "merge", "refs/heads/master");
+			git.getRepository().getConfig().save();
+			localFiles();
+			RevCommit first;
+			try (WorkspaceSyncBackup backup = new WorkspaceSyncBackup(git)) {
+				LocalChanges changes = changes(git);
+				assertThrows(java.io.IOException.class, () -> VCSCommits.commitSelected(git, info, changes,
+						Set.of("element:RubySword"), "incomplete initial workspace"));
+				assertNull(git.getRepository().resolve("HEAD"));
+				Set<String> all = changes.groups().stream().map(LocalChanges.Group::id).collect(Collectors.toSet());
+				first = VCSCommits.commitSelected(git, info, changes, all, "initial workspace");
+				assertEquals(0, first.getParentCount());
+				assertNull(VCSCommits.shelveLocalChanges(git, info));
+				assertNull(VCSCommits.fetchAndMerge(git, info, null, null,
+						(repository, conflicts, handles, dryRun) -> { fail("Empty remote has nothing to merge"); return false; }));
+				assertTrue(VCSBranches.push(git, VCSBranches.currentBranch(git), VCSBranches.syncTarget(git), null, null));
+			}
+			assertEquals(first, remote.getRepository().resolve("refs/heads/" + branch));
+			assertEquals(first, git.getRepository().resolve("HEAD"));
+			assertEquals(LOCAL, new String(LocalChanges.readHead(remote, "test.mcreator"), StandardCharsets.UTF_8));
+			assertEquals("sword and creature", new String(LocalChanges.readHead(remote, "registry.txt"), StandardCharsets.UTF_8));
+			assertNotNull(LocalChanges.readHead(remote, "elements/RubySword.mod.json"));
+			assertNotNull(LocalChanges.readHead(remote, "elements/Creature.mod.json"));
+			assertTrue(git.status().call().isClean());
+			assertTrue(git.stashList().call().isEmpty());
+			assertEquals(branch, git.getRepository().getBranch());
+		}
+	}
+
+	@Test void abortAfterSelectedInitialCommitRestoresOriginalUnbornWorkspace() throws Exception {
+		try (Git git = Git.init().setInitialBranch("main").setDirectory(directory.toFile()).call()) {
+			localFiles();
+			git.add().addFilepattern("notes.txt").call();
+			write("notes.txt", "unstaged notes");
+			byte[] index = Files.readAllBytes(directory.resolve(".git/index"));
+			try (WorkspaceSyncBackup backup = new WorkspaceSyncBackup(git)) {
+				LocalChanges changes = changes(git);
+				Set<String> all = changes.groups().stream().map(LocalChanges.Group::id).collect(Collectors.toSet());
+				assertThrows(SyncAbortedException.class, () -> {
+					VCSCommits.commitSelected(git, info, changes, all, "initial workspace");
+					write("registry.txt", "partially regenerated");
+					write("new-generated.txt", "new");
+					throw new SyncAbortedException();
+				});
+				backup.restore();
+			}
+			assertNull(git.getRepository().resolve("HEAD"));
+			assertEquals("refs/heads/main", git.getRepository().getFullBranch());
+			assertEquals(LOCAL, Files.readString(directory.resolve("test.mcreator")));
+			assertEquals("unstaged notes", Files.readString(directory.resolve("notes.txt")));
+			assertEquals("sword and creature", Files.readString(directory.resolve("registry.txt")));
+			assertFalse(Files.exists(directory.resolve("new-generated.txt")));
+			assertArrayEquals(index, Files.readAllBytes(directory.resolve(".git/index")));
+		}
+	}
 
 	@Test void groupsDefinitionsGeneratedFilesSoundsAndMetadataWithoutChangingTheIndex() throws Exception {
 		try (Git git = repository()) {

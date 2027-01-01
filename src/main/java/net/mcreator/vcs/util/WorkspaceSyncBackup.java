@@ -1,6 +1,6 @@
 /*
  * MCreator VCS plugin
- * Copyright (C) 2026, bo bo
+ * Copyright (C) 2027, bo bo
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -54,17 +54,15 @@ public class WorkspaceSyncBackup implements AutoCloseable {
 		branch = git.getRepository().getFullBranch();
 		detached = !git.getRepository().exactRef(Constants.HEAD).isSymbolic();
 		head = git.getRepository().resolve(Constants.HEAD);
-		if (head == null)
-			throw new IOException("Cannot back up a workspace without a commit");
+		if (head == null && (detached || branch == null || !branch.startsWith(Constants.R_HEADS)))
+			throw new IOException("Cannot back up an unborn HEAD without a local branch");
 		backup = Files.createTempDirectory("mcreator-sync-").toRealPath();
 		try {
 			if (backup.startsWith(root))
 				throw new IOException("Synchronization backup must be outside the workspace");
 			Files.createDirectory(backup.resolve("files"));
 			Files.createDirectory(backup.resolve("git"));
-			Files.writeString(backup.resolve("head"), head.name());
-			Files.writeString(backup.resolve("branch"), branch);
-			Files.writeString(backup.resolve("head"), head.name());
+			Files.writeString(backup.resolve("head"), head == null ? "unborn" : head.name());
 			Files.writeString(backup.resolve("branch"), branch);
 			Files.walkFileTree(root, new SimpleFileVisitor<>() {
 				@Override public FileVisitResult preVisitDirectory(Path directory, BasicFileAttributes attributes)
@@ -182,13 +180,7 @@ public class WorkspaceSyncBackup implements AutoCloseable {
 				return FileVisitResult.CONTINUE;
 			}
 		});
-		RefUpdate update = git.getRepository().updateRef(Constants.HEAD);
-		update.setExpectedOldObjectId(git.getRepository().resolve(Constants.HEAD));
-		update.setNewObjectId(head);
-		RefUpdate.Result result = update.forceUpdate();
-		if (result != RefUpdate.Result.FORCED && result != RefUpdate.Result.NO_CHANGE
-				&& result != RefUpdate.Result.FAST_FORWARD)
-			throw new IOException("Failed to restore local HEAD: " + result);
+		restoreHead();
 		for (String name : METADATA) {
 			Path saved = backup.resolve("git").resolve(name);
 			Path destination = git.getRepository().getDirectory().toPath().resolve(name);
@@ -197,6 +189,36 @@ public class WorkspaceSyncBackup implements AutoCloseable {
 			else
 				Files.deleteIfExists(destination);
 		}
+	}
+
+	private void restoreHead() throws IOException {
+		ObjectId current = git.getRepository().resolve(Constants.HEAD);
+		if (head != null) {
+			RefUpdate update = git.getRepository().updateRef(Constants.HEAD);
+			update.setExpectedOldObjectId(current);
+			update.setNewObjectId(head);
+			checkRefUpdate(update.forceUpdate());
+		} else if (current != null) {
+			// JGit requires HEAD to be detached before deleting the newly created working branch.
+			RefUpdate detach = git.getRepository().updateRef(Constants.HEAD, true);
+			detach.setExpectedOldObjectId(current);
+			detach.setNewObjectId(current);
+			checkRefUpdate(detach.forceUpdate());
+			try {
+				RefUpdate delete = git.getRepository().updateRef(branch);
+				delete.setExpectedOldObjectId(current);
+				delete.setForceUpdate(true);
+				checkRefUpdate(delete.delete());
+			} finally {
+				checkRefUpdate(git.getRepository().updateRef(Constants.HEAD, true).link(branch));
+			}
+		}
+	}
+
+	private static void checkRefUpdate(RefUpdate.Result result) throws IOException {
+		if (result != RefUpdate.Result.FORCED && result != RefUpdate.Result.NO_CHANGE
+				&& result != RefUpdate.Result.FAST_FORWARD && result != RefUpdate.Result.NEW)
+			throw new IOException("Failed to restore local HEAD: " + result);
 	}
 
 	private Path saved(Path file) {

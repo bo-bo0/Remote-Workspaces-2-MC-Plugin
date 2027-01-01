@@ -12,6 +12,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.IOException;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.attribute.AclEntry;
 import java.nio.file.attribute.AclEntryPermission;
@@ -30,6 +31,134 @@ import static org.junit.jupiter.api.Assertions.*;
 class WorkspaceSyncBackupTest extends SwingTestSupport {
 
 	@TempDir Path root;
+
+	@ParameterizedTest
+	@ValueSource(booleans = { false, true })
+	void unbornCheckpointRestoresOriginalBranchFilesAndOptionalIndex(boolean staged) throws Exception {
+		try (Git git = repository()) {
+			Files.writeString(root.resolve(".gitignore"), "ignored/\n");
+			Files.writeString(root.resolve("workspace.txt"), "staged original");
+			if (staged)
+				git.add().addFilepattern(".").call();
+			Files.writeString(root.resolve("workspace.txt"), "working original");
+			Files.writeString(root.resolve("untracked.txt"), "untracked original");
+			Files.createDirectory(root.resolve("ignored"));
+			Files.writeString(root.resolve("ignored/generated.txt"), "ignored original");
+			byte[] index = staged ? Files.readAllBytes(root.resolve(".git/index")) : null;
+			byte[] symbolicHead = Files.readAllBytes(root.resolve(".git/HEAD"));
+			Map<String, String> originalFiles = files();
+			try (WorkspaceSyncBackup backup = new WorkspaceSyncBackup(git)) {
+				assertNull(git.getRepository().resolve(Constants.HEAD));
+				RevCommit first = commit(git);
+				git.getRepository().getRefDatabase().packRefs(
+						org.eclipse.jgit.lib.NullProgressMonitor.INSTANCE, git.packRefs().setAll(true));
+				assertTrue(Files.readString(root.resolve(".git/packed-refs")).contains("refs/heads/local"));
+				Files.writeString(root.resolve("workspace.txt"), "partial generation");
+				Files.delete(root.resolve("untracked.txt"));
+				Files.writeString(root.resolve("created.txt"), "created during sync");
+				Files.writeString(root.resolve("ignored/generated.txt"), "regenerated");
+				git.getRepository().writeMergeHeads(List.of(first));
+				git.getRepository().writeMergeCommitMsg("partial merge");
+				backup.restore();
+				assertNull(git.getRepository().resolve(Constants.HEAD));
+				assertNull(git.getRepository().exactRef("refs/heads/local"));
+				assertEquals("refs/heads/local", git.getRepository().exactRef(Constants.HEAD).getTarget().getName());
+				assertArrayEquals(symbolicHead, Files.readAllBytes(root.resolve(".git/HEAD")));
+				assertEquals(originalFiles, files());
+				if (staged)
+					assertArrayEquals(index, Files.readAllBytes(root.resolve(".git/index")));
+				else
+					assertFalse(Files.exists(root.resolve(".git/index"), LinkOption.NOFOLLOW_LINKS));
+				assertEquals(RepositoryState.SAFE, git.getRepository().getRepositoryState());
+				assertEquals(0, commit(git).getParentCount());
+			}
+		}
+	}
+
+	@Test void restoringUnchangedUnbornCheckpointDoesNotCreateAnIndexOrBranch() throws Exception {
+		try (Git git = repository()) {
+			Files.writeString(root.resolve("workspace.txt"), "original");
+			try (WorkspaceSyncBackup backup = new WorkspaceSyncBackup(git)) {
+				Files.writeString(root.resolve("workspace.txt"), "generated");
+				backup.restore();
+				backup.restore();
+			}
+			assertEquals("original", Files.readString(root.resolve("workspace.txt")));
+			assertNull(git.getRepository().resolve(Constants.HEAD));
+			assertFalse(Files.exists(root.resolve(".git/index")));
+			assertTrue(git.getRepository().exactRef(Constants.HEAD).isSymbolic());
+		}
+	}
+
+	@Test void unbornRestorePreservesHistoryOnOtherBranches() throws Exception {
+		try (Git git = repository()) {
+			Files.writeString(root.resolve("workspace.txt"), "existing history");
+			RevCommit existing = commit(git);
+			git.getRepository().updateRef(Constants.HEAD, true).link("refs/heads/initial");
+			assertNull(git.getRepository().resolve(Constants.HEAD));
+			try (WorkspaceSyncBackup backup = new WorkspaceSyncBackup(git)) {
+				assertEquals(0, commit(git).getParentCount());
+				backup.restore();
+			}
+			assertNull(git.getRepository().resolve(Constants.HEAD));
+			assertEquals("refs/heads/initial", git.getRepository().getFullBranch());
+			assertEquals(existing, git.getRepository().resolve("refs/heads/local"));
+			assertEquals("existing history", Files.readString(root.resolve("workspace.txt")));
+		}
+	}
+
+	@Test void closingSuccessfulFirstSyncKeepsInitialCommit() throws Exception {
+		try (Git git = repository()) {
+			Files.writeString(root.resolve("workspace.txt"), "initial workspace");
+			RevCommit first;
+			try (WorkspaceSyncBackup backup = new WorkspaceSyncBackup(git)) {
+				first = commit(git);
+			}
+			assertEquals(first, git.getRepository().resolve(Constants.HEAD));
+			assertEquals(0, first.getParentCount());
+			assertTrue(git.status().call().isClean());
+		}
+	}
+
+	@Test void failedUnbornBranchRestoreKeepsSymbolicHeadAndCanBeRetried() throws Exception {
+		try (Git git = repository()) {
+			Files.writeString(root.resolve("workspace.txt"), "original");
+			try (WorkspaceSyncBackup backup = new WorkspaceSyncBackup(git)) {
+				RevCommit first = commit(git);
+				Path lock = root.resolve(".git/refs/heads/local.lock");
+				Files.createFile(lock);
+				try {
+					assertThrows(IOException.class, backup::restore);
+					assertEquals("refs/heads/local", git.getRepository().getFullBranch());
+					assertEquals(first, git.getRepository().resolve(Constants.HEAD));
+					backup.close();
+				} finally {
+					Files.delete(lock);
+				}
+				backup.restore();
+				assertNull(git.getRepository().resolve(Constants.HEAD));
+				assertEquals("original", Files.readString(root.resolve("workspace.txt")));
+				assertFalse(Files.exists(root.resolve(".git/index")));
+			}
+		}
+	}
+
+	@Test void unbornRestoreRefusesAnotherWorkingBranch() throws Exception {
+		try (Git git = repository()) {
+			Files.writeString(root.resolve("workspace.txt"), "original");
+			try (WorkspaceSyncBackup backup = new WorkspaceSyncBackup(git)) {
+				RevCommit first = commit(git);
+				git.checkout().setName("other").setCreateBranch(true).call();
+				Files.writeString(root.resolve("workspace.txt"), "other branch work");
+				assertThrows(IOException.class, backup::restore);
+				assertEquals("other branch work", Files.readString(root.resolve("workspace.txt")));
+				assertEquals(first, git.getRepository().resolve(Constants.HEAD));
+				git.checkout().setName("local").call();
+				backup.restore();
+				assertNull(git.getRepository().resolve(Constants.HEAD));
+			}
+		}
+	}
 
 	@ParameterizedTest
 	@ValueSource(booleans = { false, true })
