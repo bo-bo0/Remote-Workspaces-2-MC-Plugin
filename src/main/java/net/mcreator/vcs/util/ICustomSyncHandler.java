@@ -2,6 +2,7 @@
  * MCreator VCS plugin
  * Copyright (C) 2020 Pylo and contributors
  * Copyright (C) 2023, Defeatomizer
+ * Copyright (C) 2027, bo bo
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -28,11 +29,11 @@ import java.util.List;
 public interface ICustomSyncHandler {
 
 	/**
-	 * Handles merge conflicts that were not solved by Git using custom merger
+	 * handles merge conflicts that were not solved by Git using custom merger
 	 *
-	 * @param git     Git references
-	 * @param handles Handles of files with sync/merge info
-	 * @param dryRun  True, if merge should only be tested, but not applied
+	 * @param git     references used by Git
+	 * @param handles handles of files with sync/merge info
+	 * @param dryRun  true, if merge should only be tested, but not applied
 	 * @return true, if the merge required user interaction
 	 */
 	boolean handleSync(Git git, boolean hasMergeConflicts, List<FileSyncHandle> handles, boolean dryRun)

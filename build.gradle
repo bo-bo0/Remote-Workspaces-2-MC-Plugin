@@ -23,7 +23,6 @@ mcreator.plugins.withId('idea') {
 }
 evaluationDependsOn(':MCreator')
 
-// MCreator uses JBR with JCEF; a standard JDK cannot compile its Chromium UI.
 mcreator.java.toolchain.vendor = JvmVendorSpec.JETBRAINS
 java.toolchain.languageVersion = mcreator.java.toolchain.languageVersion
 java.toolchain.vendor = JvmVendorSpec.JETBRAINS

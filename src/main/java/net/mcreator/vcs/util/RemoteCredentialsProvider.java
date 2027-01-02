@@ -78,7 +78,7 @@ public class RemoteCredentialsProvider extends CredentialsProvider {
 				credentials.clear();
 			}
 		}
-		// JGit identifies private-key passphrase requests by the local key URI.
+		// private-key passphrase requests are identified by the local key URI in JGit
 		if (isHttp(uri) || "ssh".equalsIgnoreCase(uri.getScheme())
 				|| "file".equalsIgnoreCase(uri.getScheme()) || uri.getScheme() == null)
 			return interactive.get(uri, items);

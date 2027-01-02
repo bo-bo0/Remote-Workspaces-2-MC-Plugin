@@ -211,7 +211,7 @@ public class WorkspaceSyncBackup implements AutoCloseable {
 			update.setNewObjectId(head);
 			checkRefUpdate(update.forceUpdate());
 		} else if (current != null) {
-			// JGit requires HEAD to be detached before deleting the newly created working branch.
+			// detach HEAD before deleting the newly created working branch, as required by JGit
 			RefUpdate detach = git.getRepository().updateRef(Constants.HEAD, true);
 			detach.setExpectedOldObjectId(current);
 			detach.setNewObjectId(current);

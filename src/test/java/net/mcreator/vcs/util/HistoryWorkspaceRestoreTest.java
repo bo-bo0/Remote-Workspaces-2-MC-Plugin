@@ -12,15 +12,19 @@ import net.mcreator.io.FileWatcher;
 import net.mcreator.plugin.PluginLoader;
 import net.mcreator.preferences.PreferencesManager;
 import net.mcreator.preferences.data.PreferencesData;
+import net.mcreator.ui.init.L10N;
 import net.mcreator.vcs.SwingTestSupport;
 import net.mcreator.vcs.workspace.VCSInfo;
 import net.mcreator.workspace.Workspace;
 import net.mcreator.workspace.WorkspaceFileManager;
 import net.mcreator.workspace.settings.WorkspaceSettings;
 import org.eclipse.jgit.api.Git;
-import org.eclipse.jgit.api.MergeCommand;
+import org.eclipse.jgit.api.ResetCommand;
+import org.eclipse.jgit.lib.Constants;
+import org.eclipse.jgit.lib.NullProgressMonitor;
 import org.eclipse.jgit.lib.ObjectId;
-import org.eclipse.jgit.merge.MergeStrategy;
+import org.eclipse.jgit.lib.ProgressMonitor;
+import org.eclipse.jgit.lib.RepositoryState;
 import org.eclipse.jgit.revwalk.RevCommit;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
@@ -35,12 +39,19 @@ import javax.swing.*;
 import java.io.File;
 import java.io.IOException;
 import java.lang.reflect.Field;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import java.util.function.Consumer;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -93,11 +104,12 @@ class HistoryWorkspaceRestoreTest extends SwingTestSupport {
 			write("notes.txt", "older stash");
 			RevCommit older = VCSHistory.stashBeforeCheckout(git, info);
 			write("notes.txt", "local recovery work");
-			WorkspaceSettings before = GSONClone.deepClone(workspace.getWorkspaceSettings(), WorkspaceSettings.class);
+			workspace.getWorkspaceSettings().setAuthor("pending author");
+			workspace.markDirty();
 			Generator previous = workspace.getGenerator();
-			HistoryWorkspaceRestore.validate(git, selected, workspace);
-			RevCommit recovery = VCSHistory.stashBeforeCheckout(git, info);
-			jump(git, selected);
+			WorkspaceSettings before = HistoryWorkspaceRestore.checkout(git, selected, workspace, info, NullProgressMonitor.INSTANCE);
+			RevCommit recovery = git.stashList().call().iterator().next();
+			assertEquals("pending author", stashedWorkspace(git, recovery).getWorkspaceSettings().getAuthor());
 			List<String> events = new ArrayList<>();
 			HistoryWorkspaceRestore.reconcile(workspace, before, () -> {
 				assertTrue(SwingUtilities.isEventDispatchThread());
@@ -123,6 +135,280 @@ class HistoryWorkspaceRestoreTest extends SwingTestSupport {
 		}
 	}
 
+	@Test void pendingModelOnlyEditsAreRecoverableAfterSuccessfulHistoryJump() throws Exception {
+		try (TestWorkspace workspace = workspace(CURRENT); Git git = repository()) {
+			workspace.getWorkspaceSettings().setAuthor("historical author");
+			CheckedWorkspaceIO.save(workspace);
+			RevCommit selected = commit(git);
+			workspace.getWorkspaceSettings().setAuthor("saved author");
+			CheckedWorkspaceIO.save(workspace);
+			RevCommit previous = commit(git);
+			workspace.getWorkspaceSettings().setAuthor("pending author");
+			workspace.getLanguageMap().get("en_us").put("pending.key", "pending translation");
+			var variable = new net.mcreator.workspace.elements.VariableElement("pendingVariable");
+			variable.setValue(42);
+			workspace.addVariableElement(variable);
+			workspace.markDirty();
+			HistoryWorkspaceRestore.checkout(git, selected, workspace, info, NullProgressMonitor.INSTANCE);
+			assertEquals("historical author", workspace.getWorkspaceSettings().getAuthor());
+			assertEquals(selected.getTree(), git.log().call().iterator().next().getTree());
+			assertTrue(git.status().call().isClean());
+			RevCommit recovery = git.stashList().call().iterator().next();
+			Workspace stashed = stashedWorkspace(git, recovery);
+			assertEquals("pending author", stashed.getWorkspaceSettings().getAuthor());
+			assertEquals("pending translation", stashed.getLanguageMap().get("en_us").get("pending.key"));
+			assertNotNull(stashed.getVariableElementByName("pendingVariable"));
+			git.reset().setMode(ResetCommand.ResetType.HARD).setRef(previous.name()).call();
+			git.stashApply().setStashRef(recovery.name()).call();
+			CheckedWorkspaceIO.reload(workspace);
+			assertEquals("pending author", workspace.getWorkspaceSettings().getAuthor());
+			assertEquals("pending translation", workspace.getLanguageMap().get("en_us").get("pending.key"));
+			assertEquals(42d, ((Number) workspace.getVariableElementByName("pendingVariable").getValue()).doubleValue());
+			assertOnlyMainBranch(git);
+		}
+	}
+
+	@Test void failedSaveStopsBeforeIndexStashOrBranchChanges() throws Exception {
+		try (TestWorkspace workspace = workspace(CURRENT); Git git = repository()) {
+			CheckedWorkspaceIO.save(workspace);
+			RevCommit selected = commit(git);
+			write("notes.txt", "staged notes");
+			git.add().addFilepattern("notes.txt").call();
+			byte[] index = Files.readAllBytes(root.resolve(".git/index"));
+			byte[] saved = Files.readAllBytes(root.resolve("test.mcreator"));
+			workspace.getWorkspaceSettings().setAuthor("pending author");
+			workspace.markDirty();
+			write("test.mcreator.lock/keep.txt", "prevent native save");
+			assertThrows(IOException.class, () -> HistoryWorkspaceRestore.checkout(git, selected, workspace, info,
+					NullProgressMonitor.INSTANCE));
+			assertEquals(selected, git.getRepository().resolve(Constants.HEAD));
+			assertArrayEquals(index, Files.readAllBytes(root.resolve(".git/index")));
+			assertArrayEquals(saved, Files.readAllBytes(root.resolve("test.mcreator")));
+			assertEquals("pending author", workspace.getWorkspaceSettings().getAuthor());
+			assertEquals("staged notes", Files.readString(root.resolve("notes.txt")));
+			assertTrue(git.stashList().call().isEmpty());
+			assertOnlyMainBranch(git);
+		}
+	}
+
+	@ParameterizedTest @ValueSource(strings = { "end1", "jump1", "jump2", "jump3", "jump4", "jump5", "jump6", "begin3", "end3" })
+	void historyPhaseFailuresRestorePendingDataFilesIndexAndBranch(String phase) throws Exception {
+		try (TestWorkspace workspace = workspace(CURRENT); Git git = repository()) {
+			workspace.getWorkspaceSettings().setAuthor("historical author");
+			CheckedWorkspaceIO.save(workspace);
+			RevCommit selected = commit(git);
+			workspace.getWorkspaceSettings().setAuthor("saved author");
+			write("notes.txt", "committed notes");
+			CheckedWorkspaceIO.save(workspace);
+			RevCommit previous = commit(git);
+			write("older.txt", "older stash");
+			RevCommit older = VCSHistory.stashBeforeCheckout(git, info);
+			write("notes.txt", "staged notes");
+			git.add().addFilepattern("notes.txt").call();
+			write("notes.txt", "unstaged notes");
+			write("untracked.txt", "untracked work");
+			write(".mcreator/ignored.txt", "ignored work");
+			byte[] index = Files.readAllBytes(root.resolve(".git/index"));
+			workspace.getWorkspaceSettings().setAuthor("pending author");
+			workspace.markDirty();
+			IllegalStateException failure = assertThrows(IllegalStateException.class,
+					() -> HistoryWorkspaceRestore.checkout(git, selected, workspace, info, monitor(event -> {
+						if (event.equals(phase))
+							throw new IllegalStateException("test history failure: " + phase);
+					})));
+			assertEquals(0, failure.getSuppressed().length);
+			assertEquals(previous, git.getRepository().resolve(Constants.HEAD));
+			assertArrayEquals(index, Files.readAllBytes(root.resolve(".git/index")));
+			assertEquals("pending author", workspace.getWorkspaceSettings().getAuthor());
+			CheckedWorkspaceIO.reload(workspace);
+			assertEquals("pending author", workspace.getWorkspaceSettings().getAuthor());
+			assertEquals("staged notes", new String(git.getRepository().open(
+					git.getRepository().readDirCache().getEntry("notes.txt").getObjectId()).getBytes(), StandardCharsets.UTF_8));
+			assertEquals("unstaged notes", Files.readString(root.resolve("notes.txt")));
+			assertEquals("untracked work", Files.readString(root.resolve("untracked.txt")));
+			assertEquals("ignored work", Files.readString(root.resolve(".mcreator/ignored.txt")));
+			List<RevCommit> stashes = new ArrayList<>(git.stashList().call());
+			assertEquals(2, stashes.size());
+			assertEquals(older, stashes.getLast());
+			assertEquals("pending author", stashedWorkspace(git, stashes.getFirst()).getWorkspaceSettings().getAuthor());
+			assertEquals(RepositoryState.SAFE, git.getRepository().getRepositoryState());
+			assertOnlyMainBranch(git);
+		}
+	}
+
+	@ParameterizedTest @ValueSource(booleans = { false, true })
+	void concurrentNativeSaveCannotWriteAnObsoleteModelDuringCheckout(boolean fail) throws Exception {
+		try (TestWorkspace workspace = workspace(CURRENT); Git git = repository()) {
+			workspace.getWorkspaceSettings().setAuthor("historical author");
+			CheckedWorkspaceIO.save(workspace);
+			RevCommit selected = commit(git);
+			workspace.getWorkspaceSettings().setAuthor("saved author");
+			CheckedWorkspaceIO.save(workspace);
+			commit(git);
+			workspace.getWorkspaceSettings().setAuthor("pending author");
+			workspace.markDirty();
+			CompletableFuture<Void> saved = new CompletableFuture<>();
+			CountDownLatch started = new CountDownLatch(1);
+			Thread saving = new Thread(() -> {
+				started.countDown();
+				try {
+					workspace.getFileManager().saveWorkspaceDirectlyAndWait();
+					saved.complete(null);
+				} catch (Throwable ex) {
+					saved.completeExceptionally(ex);
+				}
+			}, "History-TestConcurrentSave");
+			ProgressMonitor monitor = monitor(event -> {
+				if (!event.equals("jump2"))
+					return;
+				assertTrue(Thread.holdsLock(workspace.getFileManager()));
+				saving.start();
+				assertDoesNotThrow(() -> assertTrue(started.await(3, TimeUnit.SECONDS)));
+				assertThrows(TimeoutException.class, () -> saved.get(200, TimeUnit.MILLISECONDS));
+				assertEquals(Thread.State.BLOCKED, saving.getState());
+				if (fail)
+					throw new IllegalStateException("test checkout failure");
+			});
+			try {
+				if (fail)
+					assertThrows(IllegalStateException.class, () -> HistoryWorkspaceRestore.checkout(git, selected, workspace, info, monitor));
+				else
+					HistoryWorkspaceRestore.checkout(git, selected, workspace, info, monitor);
+			} finally {
+				if (saving.getState() != Thread.State.NEW)
+					saving.join(3000);
+			}
+			assertNull(saved.get(3, TimeUnit.SECONDS));
+			CheckedWorkspaceIO.reload(workspace);
+			assertEquals(fail ? "pending author" : "historical author", workspace.getWorkspaceSettings().getAuthor());
+			assertEquals("pending author", stashedWorkspace(git, git.stashList().call().iterator().next())
+					.getWorkspaceSettings().getAuthor());
+			assertOnlyMainBranch(git);
+		}
+	}
+
+	@Test void failedRollbackRetainsCheckpointAndRecoveryStashWithPendingData() throws Exception {
+		try (TestWorkspace workspace = workspace(CURRENT); Git git = repository()) {
+			CheckedWorkspaceIO.save(workspace);
+			RevCommit selected = commit(git);
+			workspace.getWorkspaceSettings().setAuthor("pending author");
+			workspace.markDirty();
+			Path lock = root.resolve(".git/index.lock");
+			Path backup = null;
+			try {
+				IllegalStateException failure = assertThrows(IllegalStateException.class,
+						() -> HistoryWorkspaceRestore.checkout(git, selected, workspace, info, monitor(event -> {
+							if (event.equals("jump2")) {
+								assertDoesNotThrow(() -> Files.createFile(lock));
+								throw new IllegalStateException("test rollback failure");
+							}
+						})));
+				assertEquals(1, failure.getSuppressed().length);
+				String template = L10N.t("dialog.vcs.merge_abort_restore_failed", "__BACKUP__");
+				String message = failure.getSuppressed()[0].getMessage();
+				int marker = template.indexOf("__BACKUP__");
+				backup = Path.of(message.substring(marker, message.length() - (template.length() - marker - "__BACKUP__".length())));
+				Workspace saved = WorkspaceFileManager.gson.fromJson(Files.readString(backup.resolve("files/test.mcreator")), Workspace.class);
+				assertEquals("pending author", saved.getWorkspaceSettings().getAuthor());
+				assertTrue(Files.isRegularFile(backup.resolve("git/index")));
+				assertEquals("pending author", workspace.getWorkspaceSettings().getAuthor());
+				RevCommit recovery = git.stashList().call().iterator().next();
+				assertEquals("pending author", stashedWorkspace(git, recovery).getWorkspaceSettings().getAuthor());
+			} finally {
+				Files.deleteIfExists(lock);
+				if (backup != null) {
+					assertEquals(Path.of(System.getProperty("java.io.tmpdir")).toRealPath(), backup.toRealPath().getParent());
+					assertTrue(backup.getFileName().toString().startsWith("mcreator-sync-"));
+					try (var files = Files.walk(backup)) {
+						for (Path file : files.sorted(Comparator.reverseOrder()).toList())
+							Files.delete(file);
+					}
+				}
+			}
+		}
+	}
+
+	@ParameterizedTest @ValueSource(booleans = { false, true })
+	void historyRestorationPreservesDetachedHeadOnSuccessAndFailure(boolean fail) throws Exception {
+		try (TestWorkspace workspace = workspace(CURRENT); Git git = repository()) {
+			workspace.getWorkspaceSettings().setAuthor("historical author");
+			CheckedWorkspaceIO.save(workspace);
+			RevCommit selected = commit(git);
+			workspace.getWorkspaceSettings().setAuthor("saved author");
+			CheckedWorkspaceIO.save(workspace);
+			RevCommit previous = commit(git);
+			git.checkout().setName(previous.name()).call();
+			workspace.getWorkspaceSettings().setAuthor("pending author");
+			ProgressMonitor monitor = monitor(event -> {
+				if (fail && event.equals("jump5"))
+					throw new IllegalStateException("test detached history failure");
+			});
+			if (fail)
+				assertThrows(IllegalStateException.class, () -> HistoryWorkspaceRestore.checkout(git, selected, workspace, info, monitor));
+			else
+				HistoryWorkspaceRestore.checkout(git, selected, workspace, info, monitor);
+			assertFalse(git.getRepository().exactRef(Constants.HEAD).isSymbolic());
+			if (fail)
+				assertEquals(previous, git.getRepository().resolve(Constants.HEAD));
+			else
+				assertEquals(selected.getTree(), git.log().call().iterator().next().getTree());
+			assertEquals(fail ? "pending author" : "historical author", workspace.getWorkspaceSettings().getAuthor());
+			assertEquals(List.of("refs/heads/main"), git.getRepository().getRefDatabase().getRefsByPrefix(Constants.R_HEADS)
+					.stream().map(ref -> ref.getName()).toList());
+		}
+	}
+
+	@Test void olderTemporaryBranchDoesNotBlockHistoryRestorationOrGetDeleted() throws Exception {
+		try (TestWorkspace workspace = workspace(CURRENT); Git git = repository()) {
+			CheckedWorkspaceIO.save(workspace);
+			RevCommit selected = commit(git);
+			workspace.getWorkspaceSettings().setAuthor("current author");
+			CheckedWorkspaceIO.save(workspace);
+			RevCommit previous = commit(git);
+			String older = "tmpHistoryBranch" + selected.name();
+			git.branchCreate().setName(older).call();
+			HistoryWorkspaceRestore.checkout(git, selected, workspace, info, NullProgressMonitor.INSTANCE);
+			assertEquals(previous, git.getRepository().resolve(older));
+			assertEquals("main", git.getRepository().getBranch());
+			assertEquals(2, git.branchList().call().size());
+			assertEquals(selected.getTree(), git.log().call().iterator().next().getTree());
+		}
+	}
+
+	@ParameterizedTest @ValueSource(booleans = { false, true })
+	void renamedHistoricalWorkspaceIsLoadedAndRollbackRestoresOriginalBinding(boolean fail) throws Exception {
+		try (TestWorkspace workspace = workspace(CURRENT); Git git = repository()) {
+			Files.deleteIfExists(root.resolve("test.mcreator"));
+			writeWorkspace(settings("historical", OLD));
+			RevCommit selected = commit(git);
+			Files.delete(root.resolve("historical.mcreator"));
+			CheckedWorkspaceIO.save(workspace);
+			RevCommit previous = commit(git);
+			workspace.getWorkspaceSettings().setAuthor("pending author");
+			workspace.markDirty();
+			ProgressMonitor monitor = monitor(event -> {
+				if (fail && event.equals("end3"))
+					throw new IllegalStateException("test renamed workspace failure");
+			});
+			if (fail) {
+				IllegalStateException failure = assertThrows(IllegalStateException.class,
+						() -> HistoryWorkspaceRestore.checkout(git, selected, workspace, info, monitor));
+				assertEquals(0, failure.getSuppressed().length);
+				assertEquals(previous, git.getRepository().resolve(Constants.HEAD));
+				assertFalse(Files.exists(root.resolve("historical.mcreator")));
+				assertEquals("pending author", workspace.getWorkspaceSettings().getAuthor());
+			} else {
+				HistoryWorkspaceRestore.checkout(git, selected, workspace, info, monitor);
+				assertEquals(selected.getTree(), git.log().call().iterator().next().getTree());
+				assertFalse(Files.exists(root.resolve("test.mcreator")));
+			}
+			assertEquals(fail ? "test.mcreator" : "historical.mcreator", workspace.getFileManager().getWorkspaceFile().getName());
+			assertEquals("pending author", stashedWorkspace(git, git.stashList().call().iterator().next())
+					.getWorkspaceSettings().getAuthor());
+			assertOnlyMainBranch(git);
+		}
+	}
+
 	@Test void unavailableHistoricalGeneratorIsRejectedBeforeAnyRepositoryChange() throws Exception {
 		try (TestWorkspace workspace = workspace(OLD); Git git = repository()) {
 			CheckedWorkspaceIO.save(workspace);
@@ -134,7 +420,8 @@ class HistoryWorkspaceRestoreTest extends SwingTestSupport {
 			git.add().addFilepattern("notes.txt").call();
 			byte[] index = Files.readAllBytes(root.resolve(".git/index"));
 			Generator.GENERATOR_CACHE.remove(OLD);
-			IOException failure = assertThrows(IOException.class, () -> HistoryWorkspaceRestore.validate(git, selected, workspace));
+			IOException failure = assertThrows(IOException.class, () -> HistoryWorkspaceRestore.checkout(git, selected, workspace,
+					info, NullProgressMonitor.INSTANCE));
 			assertTrue(failure.getMessage().contains(OLD));
 			assertEquals(head, git.getRepository().resolve("HEAD"));
 			assertArrayEquals(index, Files.readAllBytes(root.resolve(".git/index")));
@@ -283,15 +570,29 @@ class HistoryWorkspaceRestoreTest extends SwingTestSupport {
 		return VCSCommits.commit(git, info).setAll(true).setMessage("workspace").call();
 	}
 
-	private void jump(Git git, RevCommit selected) throws Exception {
-		ObjectId previous = git.getRepository().resolve("HEAD");
-		git.checkout().setCreateBranch(true).setName("history").setStartPoint(selected).call();
-		VCSCommits.merge(git, git.merge().setStrategy(MergeStrategy.OURS).include(previous)
-				.setFastForward(MergeCommand.FastForwardMode.NO_FF).setMessage("restore"), info);
-		ObjectId restoration = git.getRepository().resolve("HEAD");
-		git.checkout().setName("main").call();
-		VCSCommits.merge(git, git.merge().include(restoration), info);
-		git.branchDelete().setBranchNames("history").call();
+	private Workspace stashedWorkspace(Git git, RevCommit stash) throws IOException {
+		return WorkspaceFileManager.gson.fromJson(new String(git.getRepository().open(
+				git.getRepository().resolve(stash.name() + ":test.mcreator")).getBytes(), StandardCharsets.UTF_8), Workspace.class);
+	}
+
+	private void assertOnlyMainBranch(Git git) throws Exception {
+		assertEquals("main", git.getRepository().getBranch());
+		assertEquals(List.of("refs/heads/main"), git.branchList().call().stream().map(ref -> ref.getName()).toList());
+	}
+
+	private ProgressMonitor monitor(Consumer<String> event) {
+		return new ProgressMonitor() {
+			private int task, work;
+			@Override public void start(int totalTasks) {}
+			@Override public void beginTask(String title, int totalWork) {
+				work = 0;
+				event.accept("begin" + ++task);
+			}
+			@Override public void update(int completed) { event.accept("jump" + (work += completed)); }
+			@Override public void endTask() { event.accept("end" + task); }
+			@Override public boolean isCancelled() { return false; }
+			@Override public void showDuration(boolean show) {}
+		};
 	}
 
 	private static class TestWorkspace extends Workspace {

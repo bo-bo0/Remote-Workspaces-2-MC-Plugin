@@ -36,7 +36,7 @@ By Defeatomizer and the MCreator team.
 - **Translation protection:** Fixed translations disappearing from other languages during synchronization
 - **Generated file protection:** Prevented generated project files from being incorrectly overwritten or regenerated from outdated data
 - **Uncommitted work protection:** Improved branch switching and deletion to prevent the loss of uncommitted changes
-- **Safer history navigation:** Preserved saved local changes when returning to an earlier commit
+- **Safer history navigation:** Saved pending workspace data before restoring an earlier commit, kept recovery stashes, and restored local state if checkout fails
 - **History restoration compatibility:** Restored versions now use the matching workspace generator, with setup checks before building
 - **Remote branch deletion fix:** Prevented deletion of the wrong remote branch
 - **Automatic branch tracking:** Newly published branches now track their corresponding remote branches

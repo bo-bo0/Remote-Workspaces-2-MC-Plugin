@@ -1,7 +1,7 @@
 /*
  * MCreator VCS plugin
  * Copyright (C) 2023, Defeatomizer
- * Copyright (C) 2026, bo bo
+ * Copyright (C) 2027, bo bo
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -97,7 +97,7 @@ public class MCreatorWorkspaceSyncHandler implements ICustomSyncHandler {
 		Set<String> extraConflicts = new LinkedHashSet<>();
 		ResultSide extraSide = ResultSide.LOCAL;
 
-		// First we check if the remote has any changes on the workspace file
+		// first we check if the remote has any changes on the workspace file
 		for (FileSyncHandle handle : handles) {
 			if (handle.getBasePath().equals(localWorkspace.getFileManager().getWorkspaceFile().getName())) {
 				workspaceFileHandle = handle;
@@ -182,7 +182,7 @@ public class MCreatorWorkspaceSyncHandler implements ICustomSyncHandler {
 		MergeHandle<FolderElement> workspaceFoldersMergeHandle = null; // for cases where we can't do automatic merge
 
 		if (conflictsInWorkspaceFile) {
-			// WORKSPACE SETTINGS
+			// workspace settings
 			boolean settingsChangedRemoteToBase = !GSONCompare.deepEquals(baseWorkspace.getWorkspaceSettings(),
 					remoteWorkspace.getWorkspaceSettings());
 			boolean settingsChangedLocalToBase = !GSONCompare.deepEquals(baseWorkspace.getWorkspaceSettings(),
@@ -195,7 +195,7 @@ public class MCreatorWorkspaceSyncHandler implements ICustomSyncHandler {
 						DiffEntry.ChangeType.MODIFY);
 			}
 
-			// MOD ELEMENTS
+			// mod elements
 			DiffResult<ModElement> modElementListDiffLocalToBase = ListDiff.getListDiff(baseWorkspace.getModElements(),
 					localWorkspace.getModElements());
 			DiffResult<ModElement> modElementListDiffRemoteToBase = ListDiff.getListDiff(baseWorkspace.getModElements(),
@@ -249,7 +249,7 @@ public class MCreatorWorkspaceSyncHandler implements ICustomSyncHandler {
 				}
 			}
 
-			// WORKSPACE FOLDERS
+			// workspace folders
 			if (!FolderSyncHandler.mergeFoldersRecursively(localWorkspace.getFoldersRoot(),
 					remoteWorkspace.getFoldersRoot(), baseWorkspace.getFoldersRoot(), dryRun)) {
 				// mergeFoldersRecursively returned false -> failed to auto-merge, prepare merge handle
@@ -257,7 +257,7 @@ public class MCreatorWorkspaceSyncHandler implements ICustomSyncHandler {
 						remoteWorkspace.getFoldersRoot(), DiffEntry.ChangeType.MODIFY, DiffEntry.ChangeType.MODIFY);
 			}
 
-			// VARIABLE ELEMENTS (same concept as for mod elements)
+			// variable elements (same concept as for mod elements)
 			DiffResult<VariableElement> variableElementListDiffLocalToBase = ListDiff.getListDiff(
 					baseWorkspace.getVariableElements(), localWorkspace.getVariableElements());
 			DiffResult<VariableElement> variableElementListDiffRemoteToBase = ListDiff.getListDiff(
@@ -289,7 +289,7 @@ public class MCreatorWorkspaceSyncHandler implements ICustomSyncHandler {
 						baseWorkspace.addVariableElement(addedVariableElement);
 			}
 
-			// SOUND ELEMENTS (same concept as for mod elements)
+			// sound elements (same concept as for mod elements)
 			DiffResult<SoundElement> soundElementListDiffLocalToBase = ListDiff.getListDiff(
 					baseWorkspace.getSoundElements(), localWorkspace.getSoundElements());
 			DiffResult<SoundElement> soundElementListDiffRemoteToBase = ListDiff.getListDiff(
@@ -317,7 +317,7 @@ public class MCreatorWorkspaceSyncHandler implements ICustomSyncHandler {
 						baseWorkspace.addSoundElement(addedSoundElement);
 			}
 
-			// LANGUAGE MAP
+			// language map
 			Map<String, LinkedHashMap<String, String>> base_language_map = baseWorkspace.getLanguageMap();
 			Map<String, LinkedHashMap<String, String>> local_language_map = localWorkspace.getLanguageMap();
 			Map<String, LinkedHashMap<String, String>> remote_language_map = remoteWorkspace.getLanguageMap();
@@ -410,7 +410,7 @@ public class MCreatorWorkspaceSyncHandler implements ICustomSyncHandler {
 		}
 
 		if (!dryRun && workspace_manual_merge_required) {
-			// Show workspace merge dialog
+			// show workspace merge dialog
 			if (!VCSWorkspaceMergeDialog.show(mcreator,
 					new WorkspaceMergeHandles(workspaceSettingsMergeHandle, conflictingModElements,
 							conflictingVariableElements, conflictingSoundElements, conflictingLangMaps,
@@ -609,7 +609,7 @@ public class MCreatorWorkspaceSyncHandler implements ICustomSyncHandler {
 			}
 		}
 
-		// At the end of sync/merge, we mark all handles resolved, if it is not a dry run
+		// at the end of sync/merge, we mark all handles resolved, if it is not a dry run
 		if (!dryRun) {
 			git.rm().addFilepattern(".").call();
 			git.add().addFilepattern(".").call();

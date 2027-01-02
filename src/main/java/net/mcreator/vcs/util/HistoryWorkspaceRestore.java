@@ -24,23 +24,113 @@ import net.mcreator.ui.MCreator;
 import net.mcreator.ui.component.util.ThreadUtil;
 import net.mcreator.ui.dialogs.workspace.WorkspaceGeneratorSetupDialog;
 import net.mcreator.ui.init.L10N;
+import net.mcreator.vcs.workspace.VCSInfo;
 import net.mcreator.workspace.Workspace;
 import net.mcreator.workspace.WorkspaceFileManager;
 import net.mcreator.workspace.settings.WorkspaceSettings;
 import net.mcreator.workspace.settings.WorkspaceSettingsChange;
 import org.eclipse.jgit.api.Git;
+import org.eclipse.jgit.api.MergeCommand;
+import org.eclipse.jgit.api.errors.EmptyCommitException;
+import org.eclipse.jgit.api.errors.GitAPIException;
 import org.eclipse.jgit.lib.Constants;
 import org.eclipse.jgit.lib.FileMode;
 import org.eclipse.jgit.lib.ObjectId;
+import org.eclipse.jgit.lib.ProgressMonitor;
+import org.eclipse.jgit.lib.RefUpdate;
+import org.eclipse.jgit.merge.MergeStrategy;
 import org.eclipse.jgit.treewalk.TreeWalk;
 
+import java.io.File;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.UUID;
 
 public class HistoryWorkspaceRestore {
+
+	public static WorkspaceSettings checkout(Git git, ObjectId commit, Workspace workspace, VCSInfo info,
+			ProgressMonitor monitor) throws IOException, GitAPIException {
+		// keep autosave out until the checked-out model or the recovery model is loaded
+		synchronized (workspace.getFileManager()) {
+			if (!VCSHistory.isInCurrentHistory(git, commit))
+				throw new IOException("Selected commit is no longer in the current branch history");
+			validate(git, commit, workspace);
+			monitor.start(3);
+			monitor.beginTask(L10N.t("workspace.vcs.jump_to_selected_commit.stashing"), ProgressMonitor.UNKNOWN);
+			CheckedWorkspaceIO.save(workspace);
+			Workspace previousData = WorkspaceFileManager.gson.fromJson(
+					WorkspaceFileManager.gson.toJson(workspace, Workspace.class), Workspace.class);
+			WorkspaceSettings previousSettings = previousData.getWorkspaceSettings();
+			File previousFile = workspace.getFileManager().getWorkspaceFile();
+			String previousGenerator = workspace.getGenerator().getGeneratorName();
+			String previousBranch = git.getRepository().getFullBranch();
+			ObjectId previousHead = git.getRepository().resolve(Constants.HEAD);
+			String temporaryBranch = "tmpHistoryBranch" + UUID.randomUUID();
+			try (WorkspaceSyncBackup backup = new WorkspaceSyncBackup(git)) {
+				boolean temporaryCreated = false;
+				try {
+					VCSHistory.stashBeforeCheckout(git, info);
+					monitor.endTask();
+					monitor.beginTask(L10N.t("workspace.vcs.jump_to_selected_commit.jumping"), 6);
+					git.checkout().setName(commit.name()).call();
+					monitor.update(1);
+					git.branchCreate().setName(temporaryBranch).call();
+					temporaryCreated = true;
+					git.checkout().setName(temporaryBranch).call();
+					monitor.update(1);
+					VCSCommits.merge(git, git.merge().setStrategy(MergeStrategy.OURS).include(previousHead)
+							.setFastForward(MergeCommand.FastForwardMode.NO_FF)
+							.setMessage("Jump back to commit " + commit.name()), info);
+					monitor.update(1);
+					git.checkout().setName(previousBranch).call();
+					monitor.update(1);
+					VCSCommits.merge(git, git.merge().include(git.getRepository().resolve(temporaryBranch)), info);
+					monitor.update(1);
+					git.branchDelete().setBranchNames(temporaryBranch).call();
+					temporaryCreated = false;
+					monitor.update(1);
+					monitor.endTask();
+					monitor.beginTask(L10N.t("workspace.vcs.jump_to_selected_commit.cleaning"), ProgressMonitor.UNKNOWN);
+					// we might need another commit to commit the merge changes
+					try {
+						git.add().addFilepattern(".").call();
+						VCSCommits.commit(git, info).setAll(true).setAllowEmpty(false)
+								.setMessage("Jump cleanup commit").call();
+					} catch (EmptyCommitException ignored) {
+					}
+					CheckedWorkspaceIO.reload(workspace);
+					monitor.endTask();
+					backup.complete();
+				} catch (IOException | GitAPIException | RuntimeException ex) {
+					try {
+						RefUpdate update = git.getRepository().updateRef(Constants.HEAD, true);
+						RefUpdate.Result result;
+						if (previousBranch.startsWith(Constants.R_HEADS)) {
+							result = update.link(previousBranch);
+						} else {
+							update.setNewObjectId(previousHead);
+							result = update.forceUpdate();
+						}
+						if (result != RefUpdate.Result.NEW && result != RefUpdate.Result.FORCED
+								&& result != RefUpdate.Result.NO_CHANGE && result != RefUpdate.Result.FAST_FORWARD)
+							throw new IOException("Failed to restore history HEAD: " + result);
+						backup.restore(workspace, previousData, previousFile, previousGenerator);
+						if (temporaryCreated)
+							git.branchDelete().setBranchNames(temporaryBranch).setForce(true).call();
+						backup.complete();
+					} catch (IOException | GitAPIException | RuntimeException recoveryFailure) {
+						ex.addSuppressed(new IOException(L10N.t("dialog.vcs.merge_abort_restore_failed",
+								backup.directory().toString()), recoveryFailure));
+					}
+					throw ex;
+				}
+			}
+			return previousSettings;
+		}
+	}
 
 	public static void validate(Git git, ObjectId commit, Workspace workspace) throws IOException {
 		Map<String, ObjectId> files = new LinkedHashMap<>();
@@ -80,7 +170,7 @@ public class HistoryWorkspaceRestore {
 		WorkspaceSettingsChange change = new WorkspaceSettingsChange(settings, previousSettings);
 		if (!generator.equals(workspace.getGenerator().getGeneratorName()) || change.modidchanged
 				|| change.packagechanged || change.gradleCachesRebuildNeeded()) {
-			// Git has restored the complete tree; migration cleanup would move or delete restored files.
+			// the complete tree has been restored by Git; migration cleanup would move or delete restored files
 			Files.deleteIfExists(workspace.getFolderManager().getWorkspaceCacheDir().toPath().resolve("setupInfo"));
 			workspace.switchGenerator(generator);
 			ThreadUtil.runOnSwingThreadAndWait(generatorSwitched);

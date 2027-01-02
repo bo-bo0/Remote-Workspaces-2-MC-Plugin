@@ -22,8 +22,6 @@ package net.mcreator.vcs.ui.workspace;
 
 import net.mcreator.ui.component.TransparentToolBar;
 import net.mcreator.ui.component.util.ComponentUtils;
-import net.mcreator.ui.component.util.ThreadUtil;
-import net.mcreator.ui.dialogs.ProgressDialog;
 import net.mcreator.ui.init.L10N;
 import net.mcreator.ui.init.UIRES;
 import net.mcreator.ui.laf.themes.Theme;
@@ -33,9 +31,7 @@ import net.mcreator.vcs.ui.actions.VCSActionRegistry;
 import net.mcreator.vcs.ui.actions.impl.SetupVCSAction;
 import net.mcreator.vcs.ui.component.BranchesPopup;
 import net.mcreator.vcs.util.DialogProgressMonitor;
-import net.mcreator.vcs.util.GSONClone;
 import net.mcreator.vcs.util.HistoryWorkspaceRestore;
-import net.mcreator.vcs.util.VCSCommits;
 import net.mcreator.vcs.util.VCSBranches;
 import net.mcreator.vcs.util.VCSHistory;
 import net.mcreator.vcs.workspace.WorkspaceVCS;
@@ -43,11 +39,7 @@ import net.mcreator.workspace.settings.WorkspaceSettings;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.eclipse.jgit.api.Git;
-import org.eclipse.jgit.api.errors.EmptyCommitException;
-import org.eclipse.jgit.api.MergeCommand;
-import org.eclipse.jgit.lib.Constants;
 import org.eclipse.jgit.lib.ObjectId;
-import org.eclipse.jgit.merge.MergeStrategy;
 import org.eclipse.jgit.revwalk.RevCommit;
 import org.eclipse.jgit.transport.CredentialsProvider;
 
@@ -60,7 +52,6 @@ import javax.swing.table.TableRowSorter;
 import java.awt.*;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
-import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Date;
 import java.util.List;
@@ -271,85 +262,27 @@ public class WorkspacePanelVCS extends AbstractWorkspacePanel {
 		if (option != 0)
 			return;
 
-		ProgressDialog pd = new ProgressDialog(workspacePanel.getMCreator(),
+		DialogProgressMonitor monitor = new DialogProgressMonitor(workspacePanel.getMCreator(),
 				L10N.t("workspace.vcs.jump_to_selected_commit"));
-		new Thread(() -> {
-			ProgressDialog.ProgressUnit pu = null;
-			try {
-				Git git = workspaceVCS.getGit();
-				if (!VCSHistory.isInCurrentHistory(git, commit))
-					throw new IOException("Selected commit is no longer in the current branch history");
-				HistoryWorkspaceRestore.validate(git, commit, workspacePanel.getMCreator().getWorkspace());
-				WorkspaceSettings previousSettings = GSONClone.deepClone(
-						workspacePanel.getMCreator().getWorkspace().getWorkspaceSettings(), WorkspaceSettings.class);
-				// track all so they can be stashed properly
-				pd.addProgressUnit(pu = new ProgressDialog.ProgressUnit(
-						L10N.t("workspace.vcs.jump_to_selected_commit.stashing")));
-				git.rm().addFilepattern(".").call();
-				git.add().addFilepattern(".").call();
-
-				// remove local changes attempt 1
-				VCSHistory.stashBeforeCheckout(git, workspaceVCS.getInfo());
-				ThreadUtil.runOnSwingThreadAndWait(pu::markStateOk);
-
-				ObjectId currentBranchHead = git.getRepository().resolve(Constants.HEAD);
-				String oldBranch = git.getRepository().getFullBranch();
-
-				pd.addProgressUnit(pu = new ProgressDialog.ProgressUnit(
-						L10N.t("workspace.vcs.jump_to_selected_commit.jumping")));
-				git.checkout().setName(commit.getName()).setStartPoint(commit.getName()).call();
-				setProgress(pu, 17);
-				git.checkout().setName("tmpHistoryBranch" + commit.getName()).setCreateBranch(true).call();
-				setProgress(pu, 33);
-				String branchName = git.getRepository().getFullBranch();
-				VCSCommits.merge(git, git.merge().setStrategy(MergeStrategy.OURS).include(currentBranchHead)
-						.setFastForward(MergeCommand.FastForwardMode.NO_FF)
-						.setMessage("Jump back to commit " + commit.getName()), workspaceVCS.getInfo());
-				setProgress(pu, 50);
-				git.checkout().setName(oldBranch).call();
-				setProgress(pu, 67);
-				VCSCommits.merge(git, git.merge().include(git.getRepository().resolve(branchName)),
-						workspaceVCS.getInfo());
-				setProgress(pu, 83);
-				git.branchDelete().setBranchNames(branchName).call();
-				ThreadUtil.runOnSwingThreadAndWait(pu::markStateOk);
-
-				// we might need to make another commit to commit the merge changes
-				try {
-					pd.addProgressUnit(pu = new ProgressDialog.ProgressUnit(
-							L10N.t("workspace.vcs.jump_to_selected_commit.cleaning")));
-					git.rm().addFilepattern(".").call();
-					git.add().addFilepattern(".").call();
-					VCSCommits.commit(git, workspaceVCS.getInfo()).setAll(true).setAllowEmpty(false)
-							.setMessage("Jump cleanup commit").call();
-					ThreadUtil.runOnSwingThreadAndWait(pu::markStateOk);
-				} catch (EmptyCommitException ignored) {
-				}
-
+		try {
+			DialogProgressMonitor.runTask(monitor, "JumpToCommit", () -> {
+				WorkspaceSettings previousSettings = HistoryWorkspaceRestore.checkout(workspaceVCS.getGit(), commit,
+						workspacePanel.getMCreator().getWorkspace(), workspaceVCS.getInfo(), monitor);
 				HistoryWorkspaceRestore.reconcile(workspacePanel.getMCreator(), previousSettings);
-				ThreadUtil.runOnSwingThreadAndWait(() -> {
-					workspacePanel.reloadWorkspaceTab();
-					workspacePanel.getMCreator().getActionRegistry().buildWorkspace.doAction();
-				});
-			} catch (Exception ex) {
-				LOG.error("Checkout failed!", ex);
-				if (pu != null)
-					ThreadUtil.runOnSwingThreadAndWait(pu::markStateError);
-				ThreadUtil.runOnSwingThreadAndWait(() -> {
-					if (workspacePanel.getMCreator().isDisplayable())
-						JOptionPane.showMessageDialog(workspacePanel.getMCreator(),
-								L10N.t("dialog.vcs.history_restore.failed", ex.getMessage()),
-								L10N.t("workspace.vcs.jump_to_selected_commit"), JOptionPane.ERROR_MESSAGE);
-				});
-			} finally {
-				pd.hideDialog();
-			}
-		}, "JumpToCommit").start();
-		pd.setVisible(true);
-	}
-
-	private static void setProgress(ProgressDialog.ProgressUnit unit, int percent) {
-		ThreadUtil.runOnSwingThreadAndWait(() -> unit.setPercent(percent));
+				return null;
+			});
+			workspacePanel.reloadWorkspaceTab();
+			workspacePanel.getMCreator().getActionRegistry().buildWorkspace.doAction();
+		} catch (Exception ex) {
+			LOG.error("Checkout failed!", ex);
+			String reason = ex.getMessage();
+			for (Throwable suppressed : ex.getSuppressed())
+				reason += "\n" + suppressed.getMessage();
+			if (workspacePanel.getMCreator().isDisplayable())
+				JOptionPane.showMessageDialog(workspacePanel.getMCreator(),
+						L10N.t("dialog.vcs.history_restore.failed", reason),
+						L10N.t("workspace.vcs.jump_to_selected_commit"), JOptionPane.ERROR_MESSAGE);
+		}
 	}
 
 	@Override public boolean canSwitchToSection() {

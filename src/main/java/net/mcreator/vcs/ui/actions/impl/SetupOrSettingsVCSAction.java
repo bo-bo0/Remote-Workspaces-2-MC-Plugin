@@ -2,6 +2,7 @@
  * MCreator VCS plugin
  * Copyright (C) 2020 Pylo and contributors
  * Copyright (C) 2023, Defeatomizer
+ * Copyright (C) 2027, bo bo
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -37,7 +38,7 @@ public class SetupOrSettingsVCSAction extends BasicAction implements VCSStateCha
 			}
 		});
 
-		// Force initial update of the icon.
+		// force initial update of the icon
 		vcsStateChanged();
 	}
 
