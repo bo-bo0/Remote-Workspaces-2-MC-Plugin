@@ -32,6 +32,26 @@ class WorkspaceSyncBackupTest extends SwingTestSupport {
 
 	@TempDir Path root;
 
+	@Test void closingIncompleteSyncRetainsCheckpointUntilExplicitCompletion() throws Exception {
+		try (Git git = repository()) {
+			Files.writeString(root.resolve("original.txt"), "original bytes");
+			commit(git);
+			WorkspaceSyncBackup backup = new WorkspaceSyncBackup(git);
+			Path saved = backup.directory();
+			try {
+				Files.writeString(root.resolve("original.txt"), "partial sync");
+				backup.close();
+				assertEquals("original bytes", Files.readString(saved.resolve("files/original.txt")));
+				backup.restore();
+				assertEquals("original bytes", Files.readString(root.resolve("original.txt")));
+			} finally {
+				backup.complete();
+				backup.close();
+			}
+			assertFalse(Files.exists(saved));
+		}
+	}
+
 	@ParameterizedTest
 	@ValueSource(booleans = { false, true })
 	void unbornCheckpointRestoresOriginalBranchFilesAndOptionalIndex(boolean staged) throws Exception {
@@ -60,6 +80,7 @@ class WorkspaceSyncBackupTest extends SwingTestSupport {
 				git.getRepository().writeMergeHeads(List.of(first));
 				git.getRepository().writeMergeCommitMsg("partial merge");
 				backup.restore();
+				backup.complete();
 				assertNull(git.getRepository().resolve(Constants.HEAD));
 				assertNull(git.getRepository().exactRef("refs/heads/local"));
 				assertEquals("refs/heads/local", git.getRepository().exactRef(Constants.HEAD).getTarget().getName());
@@ -81,7 +102,9 @@ class WorkspaceSyncBackupTest extends SwingTestSupport {
 			try (WorkspaceSyncBackup backup = new WorkspaceSyncBackup(git)) {
 				Files.writeString(root.resolve("workspace.txt"), "generated");
 				backup.restore();
+				backup.complete();
 				backup.restore();
+				backup.complete();
 			}
 			assertEquals("original", Files.readString(root.resolve("workspace.txt")));
 			assertNull(git.getRepository().resolve(Constants.HEAD));
@@ -99,6 +122,7 @@ class WorkspaceSyncBackupTest extends SwingTestSupport {
 			try (WorkspaceSyncBackup backup = new WorkspaceSyncBackup(git)) {
 				assertEquals(0, commit(git).getParentCount());
 				backup.restore();
+				backup.complete();
 			}
 			assertNull(git.getRepository().resolve(Constants.HEAD));
 			assertEquals("refs/heads/initial", git.getRepository().getFullBranch());
@@ -113,6 +137,7 @@ class WorkspaceSyncBackupTest extends SwingTestSupport {
 			RevCommit first;
 			try (WorkspaceSyncBackup backup = new WorkspaceSyncBackup(git)) {
 				first = commit(git);
+				backup.complete();
 			}
 			assertEquals(first, git.getRepository().resolve(Constants.HEAD));
 			assertEquals(0, first.getParentCount());
@@ -136,6 +161,7 @@ class WorkspaceSyncBackupTest extends SwingTestSupport {
 					Files.delete(lock);
 				}
 				backup.restore();
+				backup.complete();
 				assertNull(git.getRepository().resolve(Constants.HEAD));
 				assertEquals("original", Files.readString(root.resolve("workspace.txt")));
 				assertFalse(Files.exists(root.resolve(".git/index")));
@@ -155,6 +181,7 @@ class WorkspaceSyncBackupTest extends SwingTestSupport {
 				assertEquals(first, git.getRepository().resolve(Constants.HEAD));
 				git.checkout().setName("local").call();
 				backup.restore();
+				backup.complete();
 				assertNull(git.getRepository().resolve(Constants.HEAD));
 			}
 		}
@@ -194,6 +221,7 @@ class WorkspaceSyncBackupTest extends SwingTestSupport {
 				git.getRepository().writeMergeHeads(java.util.List.of(original));
 				git.getRepository().writeMergeCommitMsg("partial merge");
 				backup.restore();
+				backup.complete();
 			}
 			assertEquals(files, files());
 			assertArrayEquals(index, Files.readAllBytes(git.getRepository().getIndexFile().toPath()));
@@ -211,6 +239,7 @@ class WorkspaceSyncBackupTest extends SwingTestSupport {
 			commit(git);
 			try (WorkspaceSyncBackup backup = new WorkspaceSyncBackup(git)) {
 				Files.writeString(root.resolve("file.txt"), "after");
+				backup.complete();
 			}
 			assertEquals("after", Files.readString(root.resolve("file.txt")));
 		}
@@ -239,6 +268,7 @@ class WorkspaceSyncBackupTest extends SwingTestSupport {
 				Files.delete(file);
 				Files.writeString(file, "partial");
 				backup.restore();
+				backup.complete();
 				assertEquals("private original", Files.readString(file));
 				if (acl != null)
 					assertEquals(expectedAcl, Files.getFileAttributeView(file, AclFileAttributeView.class).getAcl());
@@ -268,6 +298,7 @@ class WorkspaceSyncBackupTest extends SwingTestSupport {
 					Files.delete(lock);
 				}
 				backup.restore();
+				backup.complete();
 				assertEquals("before", Files.readString(root.resolve("file.txt")));
 			}
 		}

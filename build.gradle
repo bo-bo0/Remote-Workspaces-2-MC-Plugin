@@ -115,7 +115,6 @@ tasks.named('jar', Jar) {
     from(mergeServiceProviders) { into 'META-INF/services' }
 }
 
-// Keep only the current archive in the development loader's directory.
 def runHome = layout.buildDirectory.dir('run/mcreator-home')
 def prepareRunPlugins = tasks.register('prepareRunPlugins', Sync) {
     from tasks.named('jar')

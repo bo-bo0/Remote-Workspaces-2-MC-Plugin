@@ -67,6 +67,7 @@ class LocalChangesTest extends SwingTestSupport {
 				assertNull(VCSCommits.shelveLocalChanges(git, info));
 				assertNull(VCSCommits.fetchAndMerge(git, info, null, null,
 						(repository, conflicts, handles, dryRun) -> { fail("Empty remote has nothing to merge"); return false; }));
+				backup.complete();
 				assertTrue(VCSBranches.push(git, VCSBranches.currentBranch(git), VCSBranches.syncTarget(git), null, null));
 			}
 			assertEquals(first, remote.getRepository().resolve("refs/heads/" + branch));
@@ -97,6 +98,7 @@ class LocalChangesTest extends SwingTestSupport {
 					throw new SyncAbortedException();
 				});
 				backup.restore();
+				backup.complete();
 			}
 			assertNull(git.getRepository().resolve("HEAD"));
 			assertEquals("refs/heads/main", git.getRepository().getFullBranch());

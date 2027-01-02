@@ -518,6 +518,7 @@ class MCreatorWorkspaceSyncHandlerTest extends SwingTestSupport {
 				if (failure.get() != null)
 					throw new AssertionError(failure.get());
 				backup.restore(workspace, data, file.toFile(), "test");
+				backup.complete();
 				assertEquals(original, Files.readString(file));
 				assertEquals("local", workspace.getWorkspaceSettings().getAuthor());
 				assertEquals("local", workspace.getMetadata("conflict"));

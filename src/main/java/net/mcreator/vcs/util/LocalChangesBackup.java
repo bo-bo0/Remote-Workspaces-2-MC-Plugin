@@ -1,6 +1,6 @@
 /*
  * MCreator VCS plugin
- * Copyright (C) 2026, bo bo
+ * Copyright (C) 2027, bo bo
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -38,6 +38,11 @@ import java.util.*;
 class LocalChangesBackup {
 
 	static void restore(Git git, RevCommit stash, String workspacePath, Set<String> generated) throws IOException {
+		restore(git, stash, workspacePath, generated, true);
+	}
+
+	static void restore(Git git, RevCommit stash, String workspacePath, Set<String> generated, boolean dropStash)
+			throws IOException {
 		if (stash == null)
 			return;
 		try (RevWalk walk = new RevWalk(git.getRepository()); var inserter = git.getRepository().newObjectInserter()) {
@@ -84,7 +89,8 @@ class LocalChangesBackup {
 					handle.writeTo(destination, ResultSide.LOCAL);
 				}
 			}
-			VCSCommits.dropStash(git, stash);
+			if (dropStash)
+				VCSCommits.dropStash(git, stash);
 		} catch (Exception ex) {
 			throw new IOException(L10N.t("dialog.vcs.changes.restore_failed", stash.getName()), ex);
 		}

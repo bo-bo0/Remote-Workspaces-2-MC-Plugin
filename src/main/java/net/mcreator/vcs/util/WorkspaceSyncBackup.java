@@ -100,19 +100,28 @@ public class WorkspaceSyncBackup implements AutoCloseable {
 			}
 			throw ex;
 		}
+		retain = true;
+	}
+
+	Path directory() {
+		return backup;
+	}
+
+	public void complete() {
+		retain = false;
 	}
 
 	public void restore(Workspace workspace, Workspace data, File file, String generator) throws IOException {
 		try {
 			synchronized (workspace.getFileManager()) {
+				checkWorkingBranch();
 				workspace.loadStoredDataFrom(data);
 				if (!file.equals(workspace.getFileManager().getWorkspaceFile()))
 					workspace.bindToNewWorkspaceFile(file);
 				synchronized (workspace.getFileManager()) {
 					restore();
 					CheckedWorkspaceIO.reload(workspace);
-					if (!generator.equals(workspace.getGenerator().getGeneratorName()))
-						workspace.switchGenerator(generator);
+					workspace.switchGenerator(generator);
 				}
 			}
 		} catch (IOException | RuntimeException ex) {
@@ -124,19 +133,22 @@ public class WorkspaceSyncBackup implements AutoCloseable {
 	public void restore() throws IOException {
 		retain = true;
 		try {
-			if (detached != !git.getRepository().exactRef(Constants.HEAD).isSymbolic()
-					|| !detached && !branch.equals(git.getRepository().getFullBranch()))
-				throw new IOException("The working branch changed during synchronization");
+			checkWorkingBranch();
 			var index = git.getRepository().lockDirCache();
 			try {
 				restoreFilesAndGit();
 			} finally {
 				index.unlock();
 			}
-			retain = false;
 		} catch (IOException | RuntimeException ex) {
 			throw new IOException(L10N.t("dialog.vcs.merge_abort_restore_failed", backup.toString()), ex);
 		}
+	}
+
+	private void checkWorkingBranch() throws IOException {
+		if (detached != !git.getRepository().exactRef(Constants.HEAD).isSymbolic()
+				|| !detached && !branch.equals(git.getRepository().getFullBranch()))
+			throw new IOException("The working branch changed during synchronization");
 	}
 
 	private void restoreFilesAndGit() throws IOException {

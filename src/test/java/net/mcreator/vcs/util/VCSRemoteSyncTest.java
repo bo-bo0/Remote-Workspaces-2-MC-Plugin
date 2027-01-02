@@ -166,6 +166,7 @@ class VCSRemoteSyncTest {
 							throw new SyncAbortedException();
 						}));
 				backup.restore();
+				backup.complete();
 				VCSCommits.dropStash(client, stash);
 			}
 			assertEquals(original, client.getRepository().resolve("HEAD"));
