@@ -18,6 +18,7 @@
 
 package net.mcreator.vcs.util;
 
+import net.mcreator.ui.init.L10N;
 import net.mcreator.vcs.workspace.VCSInfo;
 import org.eclipse.jgit.api.CommitCommand;
 import org.eclipse.jgit.api.Git;
@@ -48,6 +49,41 @@ import java.io.IOException;
 import java.util.*;
 
 public class VCSCommits {
+
+	public static boolean pullRemote(Git git, ObjectId remote, VCSInfo info, ProgressMonitor monitor,
+			ICustomSyncHandler handler) throws GitAPIException, IOException {
+		try (WorkspaceSyncBackup backup = new WorkspaceSyncBackup(git)) {
+			boolean accepted;
+			try {
+				RevCommit stash = git.stashCreate().setPerson(info.getCommitIdentity()).setIncludeUntracked(true).call();
+				ObjectId local = stash != null ? stash : git.getRepository().resolve(Constants.HEAD);
+				SyncTwoRefsWithMerge.SyncResult result = SyncTwoRefsWithMerge.sync(git, local, remote, handler, null, true);
+				accepted = !result.requiredCustomMergeHandler() && !result.requiredUserAction();
+				if (accepted) {
+					mergeRemote(git, remote, info, monitor);
+					if (stash != null) {
+						try {
+							git.stashApply().setStashRef(stash.getName()).setRestoreIndex(true).call();
+						} catch (GitAPIException ex) {
+							throw new IOException(L10N.t("dialog.vcs.changes.restore_failed", stash.getName()), ex);
+						}
+					}
+				}
+			} catch (GitAPIException | IOException | RuntimeException ex) {
+				try {
+					backup.restore();
+					backup.complete();
+				} catch (IOException | RuntimeException recoveryFailure) {
+					ex.addSuppressed(recoveryFailure);
+				}
+				throw ex;
+			}
+			if (!accepted)
+				backup.restore();
+			backup.complete();
+			return accepted;
+		}
+	}
 
 	public static RemoteSyncResult fetchAndMerge(Git git, VCSInfo info, CredentialsProvider credentials,
 			ProgressMonitor monitor, ICustomSyncHandler handler) throws GitAPIException, IOException {

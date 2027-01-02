@@ -24,33 +24,15 @@ By Defeatomizer and the MCreator team.
 
 ## Changes and improvements from the original plugin:
 
-- **Selective synchronization:** Choose which local changes to share using checkboxes, while keeping unfinished work local
-- **Organized workspace changes:** Changes are grouped by mod element, sound, translations, or workspace settings, with recognizable names and icons
-- **Safe conflict cancellation:** Abort a synchronization and restore the workspace to its previous state without leaving a partially applied merge
-- **Synchronization error recovery:** Restore the previous workspace after local synchronization errors, and keep recovery backups if restoration fails
-- **Pull without local changes:** Receive teammates updates even when you have no local changes to share
-- **Up-to-date feedback:** Push and pull operations now indicate when everything is already up to date (they just didn't say anything before)
-- **Accurate upload status:** Failed uploads are correctly reported as failures
-- **Reliable conflict resolution:** Fixed synchronization waiting indefinitely after manual conflict resolution
-- **Safer merges:** Prevented independent changes from being lost during merges
-- **Translation protection:** Fixed translations disappearing from other languages during synchronization
-- **Generated file protection:** Prevented generated project files from being incorrectly overwritten or regenerated from outdated data
-- **Uncommitted work protection:** Improved branch switching and deletion to prevent the loss of uncommitted changes
-- **Safer history navigation:** Saved pending workspace data before restoring an earlier commit, kept recovery stashes, and restored local state if checkout fails
-- **History restoration compatibility:** Restored versions now use the matching workspace generator, with setup checks before building
-- **Remote branch deletion fix:** Prevented deletion of the wrong remote branch
-- **Automatic branch tracking:** Newly published branches now track their corresponding remote branches
-- **Remote branch renaming:** Renaming a tracked local branch now safely updates its remote
-- **Upstream-aware synchronization:** Synchronization now respects the configured upstream remote
-- **Branch operation feedback:** Branch operation errors are now displayed in dedicated error dialogs
-- **Local history preservation:** Unlinking a workspace no longer removes its local Git history
-- **Improved SSH authentication:** Fixed SSH key handling and passphrase prompts
-- **Clearer repository setup errors:** Improved guidance when an empty repository is required, including instructions for downloading an existing remote workspace
-- **Custom commit identity:** Configure the author name and email used in commits independently of your login credentials
-- **Faster history loading:** Loading commit history no longer freezes the interface
-- **Non-blocking branch publishing:** Publishing branches no longer freezes the interface
-- **Accurate progress indicators:** Corrected synchronization progress percentages
-- **Improved localization:** Added missing translations across supported languages
+- **Selective synchronization**: Choose which changes to share through an organized, checkbox-based interface
+- **Safer synchronization**: Cancel conflicts safely, recover from errors, and preserve local work when synchronization fails
+- **Improved synchronization reliability**: Pull without local changes and resolve conflicts reliably
+- **Better workspace protection**: Prevent the loss of independent changes, translations, and generated project files during merges
+- **Safer branches and history**: Protect uncommitted work, improve commit restoration, and preserve local Git history when unlinking workspaces
+- **Improved remote branch management**: Automatic branch tracking, safer renaming and deletion, and upstream-aware synchronization
+- **Improved repository configuration**: More reliable SSH authentication, custom commit identity, and clearer setup errors
+- **Fixed interface issues**: Commit history loading and branch publishing no longer freeze the interface
+- **Better user experience**: Clearer error messages and accurate progress indicators
 
 (A huge thanks to the users who reported many of these on the original plugin repository).
 

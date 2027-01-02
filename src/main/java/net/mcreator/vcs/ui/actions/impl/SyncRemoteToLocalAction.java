@@ -36,9 +36,7 @@ import net.mcreator.workspace.settings.WorkspaceSettingsChange;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.eclipse.jgit.api.Git;
-import org.eclipse.jgit.lib.Constants;
 import org.eclipse.jgit.lib.ObjectId;
-import org.eclipse.jgit.revwalk.RevCommit;
 import org.eclipse.jgit.transport.CredentialsProvider;
 import org.eclipse.jgit.transport.FetchResult;
 
@@ -70,7 +68,6 @@ public class SyncRemoteToLocalAction extends VCSAction {
 					L10N.t("action.vcs.pull.title"));
 
 			ICustomSyncHandler mergeHandler = new MCreatorWorkspaceSyncHandler(actionRegistry.getMCreator());
-			RevCommit stash = null;
 
 			try {
 				// first we fetch remote changes
@@ -97,36 +94,14 @@ public class SyncRemoteToLocalAction extends VCSAction {
 					return;
 				}
 
-				// stash local changes
-				git.rm().addFilepattern(".").call();
-				git.add().addFilepattern(".").call();
-				stash = git.stashCreate().setPerson(workspaceVCS.getInfo().getCommitIdentity())
-						.setIncludeUntracked(true).call();
-
-				ObjectId presyncPointer = stash;
-				if (presyncPointer == null) // if there are no changes, stash is null
-					presyncPointer = git.getRepository().resolve(Constants.HEAD);
-
-				// next we do a dry run of the merge to see if we can silently merge workspaces
-				SyncTwoRefsWithMerge.SyncResult syncResult = SyncTwoRefsWithMerge.sync(git, presyncPointer, fetchHead,
-						mergeHandler, null, true);
+				Workspace localWorkspace = actionRegistry.getMCreator().getWorkspace();
+				WorkspaceSettings preMergeSettings = GSONClone.deepClone(localWorkspace.getWorkspaceSettings(),
+						WorkspaceSettings.class);
+				boolean accepted = DialogProgressMonitor.runTask(monitor, "SyncRemoteToLocal", () ->
+						VCSCommits.pullRemote(git, fetchHead, workspaceVCS.getInfo(), monitor, mergeHandler));
 
 				// we can pull from remote only if custom merge handler was not required and no user interaction was required
-				if (!syncResult.requiredCustomMergeHandler() && !syncResult.requiredUserAction()) {
-					Workspace localWorkspace = actionRegistry.getMCreator().getWorkspace();
-					WorkspaceSettings preMergeSettings = GSONClone.deepClone(localWorkspace.getWorkspaceSettings(),
-							WorkspaceSettings.class);
-
-					// pull changes from remote before unstashing
-					DialogProgressMonitor.runTask(monitor, "SyncRemoteToLocal", () -> {
-						VCSCommits.mergeRemote(git, fetchHead, workspaceVCS.getInfo(), monitor);
-						return null;
-					});
-
-					// unstash local changes
-					if (stash != null)
-						git.stashApply().setStashRef(stash.getName()).call();
-
+				if (accepted) {
 					// possible refactor after sync start
 					TerribleWorkspaceHacks.reloadFromFS(actionRegistry.getMCreator().getWorkspace());
 
@@ -152,10 +127,6 @@ public class SyncRemoteToLocalAction extends VCSAction {
 							L10N.t("statusbar.vcs.pull.changes_synced"));
 					actionRegistry.getMCreator().getWorkspacePanel().reloadWorkspaceTab();
 				} else {
-					// unstash the stash as we will not be using it
-					if (stash != null)
-						git.stashApply().setStashRef(stash.getName()).call();
-
 					JOptionPane.showMessageDialog(actionRegistry.getMCreator(),
 							L10N.t("dialog.vcs.error.local_changes_not_synced.message"),
 							L10N.t("dialog.vcs.error.local_changes_not_synced.title"), JOptionPane.WARNING_MESSAGE);
@@ -163,17 +134,12 @@ public class SyncRemoteToLocalAction extends VCSAction {
 							L10N.t("statusbar.vcs.pull.local_changes_not_synced"));
 				}
 			} catch (Exception ex) {
-				// unstash the stash as we will not be using it
-				if (stash != null) {
-					try {
-						git.stashApply().setStashRef(stash.getName()).call();
-					} catch (Exception ignored) {
-					}
-				}
-
 				LOG.error("Sync from remote failed", ex);
+				String message = ex.getMessage();
+				for (Throwable suppressed : ex.getSuppressed())
+					message += "\n" + suppressed.getMessage();
 				JOptionPane.showMessageDialog(actionRegistry.getMCreator(),
-						L10N.t("dialog.vcs.error.sync_failed.message", ex.getMessage()),
+						L10N.t("dialog.vcs.error.sync_failed.message", message),
 						L10N.t("dialog.vcs.error.sync_failed.title"), JOptionPane.ERROR_MESSAGE);
 			}
 
